@@ -42,7 +42,7 @@ const SHOT_MAX_SIDE: u32 = 1280;
 const SHOT_QUALITY: u8 = 60;
 /// JPEG bundan böyükdürsə daha aşağı keyfiyyətlə yenidən sıxılır (base64 ilə
 /// 1 MB-lıq nəticə limitinə sığsın).
-const SHOT_MAX_BYTES: usize = 600 * 1024;
+const SHOT_MAX_BYTES: usize = 500 * 1024;
 
 // =====================================================================
 // Terminal
