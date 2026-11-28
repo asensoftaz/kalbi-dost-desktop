@@ -48,13 +48,22 @@ const SHOT_MAX_BYTES: usize = 500 * 1024;
 // Terminal
 // =====================================================================
 
-/// Əmrin işləyəcəyi qovluq: boşdursa ilk seçilmiş qovluq. Həm təsdiqdən əvvəl
-/// (precheck — pəncərədə tam yol görünsün), həm icrada çağırılır.
-/// Qaytarır: (mütləq yol, müqavilə yolu "Qovluq/alt").
+/// Əmrin işləyəcəyi qovluq: boşdursa ilk seçilmiş qovluq, heç qovluq seçilməyibsə
+/// istifadəçinin ev qovluğu ("~"). NİYƏ ev qovluğu: əmr onsuz da qovluqlarla
+/// məhdud deyil (hər dəfə təsdiq soruşulur) — "Notepad-ı aç" üçün qovluq seçməyi
+/// tələb etmək mənasız maneə idi (canlı sınaq 28.11). Açıq verilən `cwd` isə yenə
+/// seçilmiş qovluqda olmalıdır. Həm təsdiqdən əvvəl (precheck — pəncərədə tam yol
+/// görünsün), həm icrada çağırılır. Qaytarır: (mütləq yol, müqavilə yolu "Qovluq/alt").
 pub(super) fn shell_cwd(folders: &[Folder], cwd: &str) -> Result<(PathBuf, String), OpError> {
     if cwd.is_empty() {
-        let f = folders.first().ok_or(OpError::NoFolders)?;
-        return Ok((f.path.clone(), f.name.clone()));
+        if let Some(f) = folders.first() {
+            return Ok((f.path.clone(), f.name.clone()));
+        }
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(PathBuf::from)
+            .filter(|p| p.is_dir())
+            .ok_or(OpError::NoFolders)?;
+        return Ok((home, "~".to_string()));
     }
     match resolve(folders, cwd)? {
         Resolved::Roots => Err(OpError::Unsupported),
@@ -797,7 +806,10 @@ mod tests {
         assert_eq!(v["exit_code"], 0);
         // Qovluqdan kənar cwd və qovluqsuz iş
         assert_eq!(op_shell(&folders, "true", "Başqa", Duration::from_secs(5)).unwrap_err(), OpError::OutsideFolders);
-        assert_eq!(op_shell(&[], "true", "", Duration::from_secs(5)).unwrap_err(), OpError::NoFolders);
+        // Qovluq seçilməyibsə ev qovluğunda işləyir; açıq cwd isə yenə qovluq tələb edir.
+        let v = op_shell(&[], "true", "", Duration::from_secs(5)).unwrap();
+        assert_eq!((v["cwd"].as_str(), v["exit_code"].as_i64()), (Some("~"), Some(0)));
+        assert_eq!(op_shell(&[], "true", "İş", Duration::from_secs(5)).unwrap_err(), OpError::NoFolders);
         // Fon prosesi borunu açıq saxlayır — yenə də tez qayıdırıq.
         let t = Instant::now();
         let v = op_shell(&folders, "sleep 30 & echo ok", "", Duration::from_secs(10)).unwrap();
