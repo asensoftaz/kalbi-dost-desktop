@@ -46,6 +46,9 @@ use tokio_tungstenite::tungstenite::Message;
 // Əlavə əməliyyatlar (sənəd mətni, ZIP, disk analizi, bufer, sistem, Zibil qutusu).
 #[path = "bridge_extra.rs"]
 mod extra;
+// Terminal (PowerShell) və ekran: görüntü, klik, yazı, qısayol (v0.4.0).
+#[path = "bridge_control.rs"]
+mod control;
 
 // =====================================================================
 // 1. Konfiqurasiya və xarici interfeys
@@ -670,6 +673,8 @@ struct Job {
 /// amma `job_finish` vaxtı keçdiyinə görə rədd olundu → bot "alınmadı" deyər,
 /// fayl isə dəyişib. Ona görə vaxtın sonuna bu qədər qalanda icra başlamır.
 const FINISH_MARGIN: Duration = Duration::from_secs(2);
+/// Təsdiqdən sonra ekran əməliyyatından əvvəl gözləmə (bax `handle_job`).
+const SCREEN_SETTLE: Duration = Duration::from_millis(450);
 
 async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
     let Some(deadline) = inner.local_deadline(&job.expires_at) else {
@@ -686,6 +691,9 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
     let op = match Op::parse(&job.op, &job.args) {
         Ok(op) => op,
         Err(e) => {
+            // Fəaliyyət siyahısında görünsün: canlı sınaqda (28.11) rədd olunan sorğular yazılmırdı,
+            // "Son əməliyyatlar" boş qaldı və bot sorğu göndərdimi, göndərmədimi bilinmədi.
+            inner.host.activity(format!("! {} · {}", job.op, e.code()));
             inner.finish(token, &job.id, "error", None, Some(e.code())).await;
             return;
         }
@@ -697,6 +705,7 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
     let pre = match precheck(&folders, &op) {
         Ok(p) => p,
         Err(e) => {
+            inner.host.activity(format!("! {} · {}", op.name(), e));
             inner.finish(token, &job.id, "error", None, Some(&e)).await;
             return;
         }
@@ -713,10 +722,12 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
                 // Yalnız adlar/ölçülər/ümumi məlumat — məzmun yox.
                 Op::List { .. } | Op::Search { .. } | Op::Stats { .. } | Op::Duplicates { .. }
                 | Op::SystemInfo | Op::TrashList | Op::Notify { .. } => false,
-                // Nəyisə dəyişən hər şey.
+                // Nəyisə dəyişən hər şey. Ekran görüntüsü də: ekranda parol, yazışma ola bilər.
+                // Terminal yuxarıda (always) — "Soruşmadan işlə" onu da keçmir.
                 Op::Write { .. } | Op::Move { .. } | Op::Copy { .. } | Op::Delete { .. } | Op::Mkdir { .. }
                 | Op::Open { .. } | Op::Zip { .. } | Op::Unzip { .. } | Op::ClipboardSet { .. }
-                | Op::TrashRestore { .. } => true,
+                | Op::TrashRestore { .. } | Op::Shell { .. } | Op::Screenshot | Op::Click { .. }
+                | Op::TypeText { .. } | Op::Key { .. } => true,
             });
 
     if needs_approval {
@@ -736,10 +747,25 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
         if Instant::now() + FINISH_MARGIN >= deadline {
             return;
         }
+        // Təsdiq pəncərəsi bağlanır, fokus istifadəçinin pəncərəsinə qayıdır —
+        // yoxsa ekran görüntüsündə pəncərənin özü görünər, yazı isə boşluğa gedər.
+        if op.is_screen() {
+            tokio::time::sleep(SCREEN_SETTLE).await;
+        }
     }
 
     // Disk əməliyyatı bloklayıcıdır — tokio axınını tutmasın.
-    let op2 = op.clone();
+    let mut op2 = op.clone();
+    // Terminal: əmr işin son vaxtından əvvəl bitməlidir, yoxsa nəticə bazaya
+    // yazıla bilməz (vaxtı keçmiş işi finish rədd edir) və bot heç nə bilməz.
+    // Vaxt bitəndə proses öldürülür, o vaxta qədərki çıxış göndərilir.
+    if let Op::Shell { timeout_s, .. } = &mut op2 {
+        let left = deadline.saturating_duration_since(Instant::now()).saturating_sub(FINISH_MARGIN + Duration::from_secs(1));
+        if left < Duration::from_secs(1) {
+            return;
+        }
+        *timeout_s = (*timeout_s).min(left.as_secs().max(1));
+    }
     let host = inner.host.clone();
     let res = tokio::task::spawn_blocking(move || execute(&folders, &op2, host.as_ref()))
         .await
@@ -780,13 +806,13 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
         Op::List { path } | Op::Read { path, .. } | Op::Search { path, .. } | Op::Write { path, .. } => {
             let full = match resolve(folders, path).map_err(|e| err(e, path))? {
                 Resolved::Roots => String::new(),
-                Resolved::Path { abs, .. } => abs.display().to_string(),
+                Resolved::Path { abs, .. } => display_path(&abs),
             };
             Ok(Precheck { full_path: full, items: vec![], count: 1 })
         }
         Op::Mkdir { path } => {
             let abs = inner_path(path)?;
-            Ok(Precheck { full_path: abs.display().to_string(), items: vec![], count: 1 })
+            Ok(Precheck { full_path: display_path(&abs), items: vec![], count: 1 })
         }
         Op::Delete { paths } => {
             for p in paths {
@@ -806,7 +832,7 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
         }
         Op::Open { target, url: false } => {
             let abs = inner_path(target)?;
-            Ok(Precheck { full_path: abs.display().to_string(), items: vec![], count: 1 })
+            Ok(Precheck { full_path: display_path(&abs), items: vec![], count: 1 })
         }
         Op::Zip { paths, to } => {
             for p in paths {
@@ -814,7 +840,7 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
             }
             let t = inner_path(to)?;
             Ok(Precheck {
-                full_path: t.display().to_string(),
+                full_path: display_path(&t),
                 items: paths.iter().take(APPROVAL_ITEMS).cloned().collect(),
                 count: paths.len(),
             })
@@ -822,12 +848,12 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
         Op::Unzip { path, to } => {
             inner_path(path)?;
             let t = inner_path(to)?;
-            Ok(Precheck { full_path: t.display().to_string(), items: vec![format!("{path}  →  {to}")], count: 1 })
+            Ok(Precheck { full_path: display_path(&t), items: vec![format!("{path}  →  {to}")], count: 1 })
         }
         Op::Stats { path, .. } | Op::Duplicates { path } => {
             let full = match resolve(folders, path).map_err(|e| err(e, path))? {
                 Resolved::Roots => String::new(),
-                Resolved::Path { abs, .. } => abs.display().to_string(),
+                Resolved::Path { abs, .. } => display_path(&abs),
             };
             Ok(Precheck { full_path: full, items: vec![], count: 1 })
         }
@@ -839,9 +865,23 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
             }
             Ok(Precheck { full_path: String::new(), items: paths.iter().take(APPROVAL_ITEMS).cloned().collect(), count: paths.len() })
         }
-        Op::ClipboardGet | Op::ClipboardSet { .. } | Op::Notify { .. } | Op::SystemInfo | Op::TrashList => {
-            Ok(Precheck { full_path: String::new(), items: vec![], count: 1 })
+        Op::ClipboardGet | Op::ClipboardSet { .. } | Op::Notify { .. } | Op::SystemInfo | Op::TrashList
+        | Op::Screenshot | Op::TypeText { .. } => Ok(Precheck { full_path: String::new(), items: vec![], count: 1 }),
+        Op::Shell { cwd, .. } => {
+            let (abs, _) = control::shell_cwd(folders, cwd).map_err(|e| err(e, cwd))?;
+            Ok(Precheck { full_path: display_path(&abs), items: vec![], count: 1 })
         }
+        // Pəncərədə nə ediləcəyi: "x=640, y=360 · right ×2" və "ctrl+c".
+        Op::Click { x, y, button, double } => Ok(Precheck {
+            full_path: format!("x={:.0}, y={:.0} · {}{}", x, y, button, if *double { " ×2" } else { "" }),
+            items: vec![],
+            count: 1,
+        }),
+        Op::Key { text, repeat, .. } => Ok(Precheck {
+            full_path: if *repeat > 1 { format!("{text} ×{repeat}") } else { text.clone() },
+            items: vec![],
+            count: 1,
+        }),
         Op::Move { items, .. } | Op::Copy { items, .. } => {
             for (from, to) in items {
                 let f = inner_path(from)?;
@@ -869,7 +909,9 @@ fn approval_request(job: &Job, op: &Op, pre: Precheck, remaining: Duration) -> A
             Some(truncate_chars(content, 600)),
             Some(content.chars().count()),
         ),
-        Op::ClipboardSet { text } => (None, Some(truncate_chars(text, 600)), Some(text.chars().count())),
+        Op::ClipboardSet { text } | Op::TypeText { text } => (None, Some(truncate_chars(text, 600)), Some(text.chars().count())),
+        // Əmr TAM göstərilir (limit 4000) — istifadəçi nəyə icazə verdiyini bilməlidir.
+        Op::Shell { command, .. } => (None, Some(command.clone()), Some(command.chars().count())),
         _ => (None, None, None),
     };
     let overwrite = matches!(op, Op::Move { overwrite: true, .. } | Op::Copy { overwrite: true, .. });
@@ -1221,6 +1263,17 @@ enum Op {
     SystemInfo,
     TrashList,
     TrashRestore { paths: Vec<String> },
+    /// PowerShell əmri. `cwd` seçilmiş qovluqda (boş = ilk qovluq). Həmişə
+    /// soruşulur — əmr qovluqlarla məhdudlaşmır (bax `is_dangerous`).
+    Shell { command: String, cwd: String, timeout_s: u64 },
+    /// Əsas monitorun görüntüsü (≤1280 px JPEG).
+    Screenshot,
+    /// x/y — son ekran görüntüsündəki piksel (şəklin öz ölçüsündə).
+    Click { x: f64, y: f64, button: String, double: bool },
+    /// Fokusdakı pəncərəyə mətn yazmaq.
+    TypeText { text: String },
+    /// Qısayol: "ctrl+c", "alt+tab", "enter" … `text` — təsdiq pəncərəsi üçün.
+    Key { keys: Vec<control::KeyName>, text: String, repeat: u32 },
 }
 
 /// "paths": [...] və ya tək "path" — model hər ikisini yaza bilər.
@@ -1325,6 +1378,52 @@ impl Op {
             "system_info" => Op::SystemInfo,
             "trash_list" => Op::TrashList,
             "trash_restore" => Op::TrashRestore { paths: parse_paths(args, &path)? },
+            "shell" => {
+                let command = s("command");
+                if command.trim().is_empty() || command.contains('\0') {
+                    return Err(OpError::Unsupported);
+                }
+                if command.chars().count() > control::SHELL_CMD_MAX {
+                    return Err(OpError::TooLarge);
+                }
+                let cwd = s("cwd");
+                if cwd.chars().count() > PATH_MAX_CHARS {
+                    return Err(OpError::BadPath);
+                }
+                let timeout_s = args
+                    .get("timeout_s")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(control::SHELL_TIMEOUT_DEFAULT)
+                    .clamp(1, control::SHELL_TIMEOUT_MAX);
+                Op::Shell { command, cwd, timeout_s }
+            }
+            "screenshot" => Op::Screenshot,
+            "click" => {
+                let num = |k: &str| args.get(k).and_then(Value::as_f64);
+                let (Some(x), Some(y)) = (num("x"), num("y")) else { return Err(OpError::Unsupported) };
+                let button = match args.get("button").and_then(Value::as_str).unwrap_or("left") {
+                    b @ ("left" | "right" | "middle") => b.to_string(),
+                    _ => return Err(OpError::Unsupported),
+                };
+                let double = args.get("double").and_then(Value::as_bool).unwrap_or(false);
+                Op::Click { x, y, button, double }
+            }
+            "type" => {
+                let text = s("text");
+                if text.is_empty() || text.contains('\0') {
+                    return Err(OpError::Unsupported);
+                }
+                if text.chars().count() > control::TYPE_MAX_CHARS {
+                    return Err(OpError::TooLarge);
+                }
+                Op::TypeText { text }
+            }
+            "key" => {
+                let text = s("keys");
+                let keys = control::parse_keys(&text)?;
+                let repeat = n("repeat").unwrap_or(1).clamp(1, control::KEY_REPEAT_MAX as usize) as u32;
+                Op::Key { keys, text: text.trim().to_string(), repeat }
+            }
             _ => return Err(OpError::Unsupported),
         })
     }
@@ -1350,12 +1449,24 @@ impl Op {
             Op::SystemInfo => "system_info",
             Op::TrashList => "trash_list",
             Op::TrashRestore { .. } => "trash_restore",
+            Op::Shell { .. } => "shell",
+            Op::Screenshot => "screenshot",
+            Op::Click { .. } => "click",
+            Op::TypeText { .. } => "type",
+            Op::Key { .. } => "key",
         }
     }
 
+    /// Ekranla işləyən əməliyyat: təsdiq pəncərəsi bağlandıqdan sonra bir az
+    /// gözləmək lazımdır (pəncərə şəkildə görünməsin, fokus əvvəlki pəncərəyə qayıtsın).
+    fn is_screen(&self) -> bool {
+        matches!(self, Op::Screenshot | Op::Click { .. } | Op::TypeText { .. } | Op::Key { .. })
+    }
+
     /// Proqram işə salan əməliyyat: icra olunan faylı açmaq. Həmişə soruşulur.
+    /// Terminal əmri də: o, seçilmiş qovluqlarla məhdudlaşmır.
     fn is_dangerous(&self) -> bool {
-        matches!(self, Op::Open { target, url: false } if is_executable_name(target))
+        matches!(self, Op::Open { target, url: false } if is_executable_name(target)) || matches!(self, Op::Shell { .. })
     }
 
     /// Əsas yol (tək əməliyyatda) və ya birinci element (çoxluda).
@@ -1368,12 +1479,25 @@ impl Op {
             Op::Delete { paths } | Op::Zip { paths, .. } | Op::TrashRestore { paths } => {
                 paths.first().map(String::as_str).unwrap_or("")
             }
-            Op::ClipboardGet | Op::ClipboardSet { .. } | Op::Notify { .. } | Op::SystemInfo | Op::TrashList => "",
+            Op::Shell { cwd, .. } => cwd,
+            Op::ClipboardGet | Op::ClipboardSet { .. } | Op::Notify { .. } | Op::SystemInfo | Op::TrashList
+            | Op::Screenshot | Op::Click { .. } | Op::TypeText { .. } | Op::Key { .. } => "",
         }
     }
 
     /// Fəaliyyət siyahısı üçün qısa sətir: "move · 12 fayl" və ya "read · Docs/a.txt".
     fn label(&self) -> String {
+        // Yolu olmayanlar: siyahıda nə edildiyi görünsün.
+        match self {
+            Op::Shell { command, .. } => return format!("shell · {}", truncate_chars(&command.replace('\n', " "), 80)),
+            Op::Click { x, y, button, double } => {
+                let b = if button == "left" { String::new() } else { format!(" {button}") };
+                return format!("click · {x:.0},{y:.0}{b}{}", if *double { " ×2" } else { "" });
+            }
+            Op::TypeText { text } => return format!("type · {} simvol", text.chars().count()),
+            Op::Key { text, repeat, .. } => return format!("key · {text}{}", if *repeat > 1 { format!(" ×{repeat}") } else { String::new() }),
+            _ => {}
+        }
         let n = match self {
             Op::Move { items, .. } | Op::Copy { items, .. } => items.len(),
             Op::Delete { paths } | Op::Zip { paths, .. } | Op::TrashRestore { paths } => paths.len(),
@@ -1548,6 +1672,13 @@ fn execute(folders: &[Folder], op: &Op, host: &dyn Host) -> Result<Value, OpErro
         Op::TrashRestore { paths } => return extra::op_trash_restore(folders, paths),
         Op::Zip { paths, to } => return extra::op_zip(folders, paths, to),
         Op::Unzip { path, to } => return extra::op_unzip(folders, path, to),
+        Op::Shell { command, cwd, timeout_s } => {
+            return control::op_shell(folders, command, cwd, Duration::from_secs(*timeout_s))
+        }
+        Op::Screenshot => return control::op_screenshot(),
+        Op::Click { x, y, button, double } => return control::op_click(*x, *y, button, *double),
+        Op::TypeText { text } => return control::op_type(text),
+        Op::Key { keys, repeat, .. } => return control::op_key(keys, *repeat),
         _ => {}
     }
     let resolved = resolve(folders, op.path())?;
@@ -1570,7 +1701,8 @@ fn execute(folders: &[Folder], op: &Op, host: &dyn Host) -> Result<Value, OpErro
         }
         // Yuxarıda qaytarılıb — bura çatmır.
         Op::ClipboardGet | Op::ClipboardSet { .. } | Op::SystemInfo | Op::Notify { .. } | Op::Open { .. }
-        | Op::TrashList | Op::TrashRestore { .. } | Op::Zip { .. } | Op::Unzip { .. } => Err(OpError::Unsupported),
+        | Op::TrashList | Op::TrashRestore { .. } | Op::Zip { .. } | Op::Unzip { .. } | Op::Shell { .. }
+        | Op::Screenshot | Op::Click { .. } | Op::TypeText { .. } | Op::Key { .. } => Err(OpError::Unsupported),
     }
 }
 
@@ -1719,15 +1851,34 @@ fn utf8_prefix(buf: &[u8], complete: bool) -> String {
     }
 }
 
-/// Ad müqayisəsi üçün sadələşdirmə: kiçik hərf, türk İ/ı fərqi silinir
-/// ("İş" və "iş", "IŞ" eyni). index.ts-dəki deviceKey ilə eyni məntiq —
-/// bot "is" yazsa da "İş" qovluğunu tapsın.
+/// Ad müqayisəsi üçün sadələşdirmə: kiçik hərf, türk İ/ı fərqi və diakritik
+/// işarələr silinir ("İş" = "iş" = "IŞ", "Masaüstü" = "Masaustu"). index.ts-dəki
+/// deviceKey ilə eyni məntiq.
+/// NİYƏ NFD: "ü" həm tək simvol (U+00FC), həm "u" + birləşdirici iki nöqtə ola bilər
+/// (bəzi proqramlar və OneDrive adları belə saxlayır) — görünüşü eyni, baytları fərqli.
+/// Parçalayıb işarələri atanda hər iki yazılış eyni açara düşür.
 fn fold_name(s: &str) -> String {
-    s.chars()
+    use unicode_normalization::char::is_combining_mark;
+    use unicode_normalization::UnicodeNormalization;
+    s.nfd()
+        .filter(|c| !is_combining_mark(*c))
         .flat_map(|c| c.to_lowercase())
-        .filter(|c| *c != '\u{0307}') // "İ".to_lowercase() = "i" + birləşdirici nöqtə
+        .filter(|c| !is_combining_mark(*c)) // "İ".to_lowercase() = "i" + U+0307
         .map(|c| if c == 'ı' { 'i' } else { c })
         .collect()
+}
+
+/// Ekranda göstərmək üçün yol: Windows-un daxili "\\?\" prefiksi atılır
+/// (canonicalize onu qoyur; istifadəçi üçün mənasız və qorxuducudur).
+pub fn display_path(p: &Path) -> String {
+    let s = p.display().to_string();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else if let Some(rest) = s.strip_prefix(r"\\?\") {
+        rest.to_string()
+    } else {
+        s
+    }
 }
 
 /// Sadə şablon: `*` istənilən ardıcıllıq, `?` bir simvol.
@@ -2160,6 +2311,7 @@ mod tests {
         assert!(matches!(resolve(&[], ""), Err(OpError::NoFolders)));
         assert!(matches!(resolve(&f, "downloads/a.txt"), Ok(Resolved::Path { .. })));
         assert!(matches!(resolve(&f, "iş/a.txt"), Ok(Resolved::Path { .. })), "İ/i qatlanması");
+        assert!(matches!(resolve(&f, "is/a.txt"), Ok(Resolved::Path { .. })), "diakritiksiz");
         assert!(matches!(resolve(&f, "IŞ/a.txt"), Ok(Resolved::Path { .. })), "böyük hərf");
         assert!(matches!(resolve(&f, "Downloads/"), Ok(Resolved::Path { .. })));
         for bad in ["Downloads/../x", "/etc/passwd", "~/x", "C:/x", "Downloads\\x", "Downloads//x", "Other/x"] {
@@ -2276,7 +2428,12 @@ mod tests {
     #[test]
     fn misc_helpers() {
         assert_eq!(fold_name("İŞ"), fold_name("iş"));
-        assert_eq!(fold_name("Işıq"), "işiq");
+        assert_eq!(fold_name("Işıq"), "isiq");
+        // NFC və NFD eyni, diakritiksiz yazılış da eyni (OneDrive "Masaüstü")
+        assert_eq!(fold_name("Masa\u{00FC}st\u{00FC}"), fold_name("Masau\u{0308}stu\u{0308}"));
+        assert_eq!(fold_name("Masaüstü"), fold_name("masaustu"));
+        assert_eq!(display_path(Path::new(r"\\?\C:\Users\A\Masaüstü")), r"C:\Users\A\Masaüstü");
+        assert_eq!(display_path(Path::new(r"\\?\UNC\srv\pay")), r"\\srv\pay");
         assert!(wildcard(&"*.pdf".chars().collect::<Vec<_>>(), &"a.b.pdf".chars().collect::<Vec<_>>()));
         assert!(!wildcard(&"*.pdf".chars().collect::<Vec<_>>(), &"a.pdfx".chars().collect::<Vec<_>>()));
         let now = DateTime::parse_from_rfc3339("2026-11-28T12:00:00Z").unwrap().with_timezone(&Utc);

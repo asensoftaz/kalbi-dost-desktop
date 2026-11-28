@@ -107,6 +107,13 @@ const L = {
         t_clipboard_get: "{bot} mübadilə buferini oxumaq istəyir", s_clipboard_get: "Buferdə parol və ya şəxsi mətn ola bilər.",
         t_clipboard_set: "{bot} buferə mətn qoymaq istəyir", s_clipboard_set: "Sonra Ctrl+V ilə istənilən yerə yapışdıra bilərsiniz.",
         t_trash_restore: "{bot} Zibil qutusundan {n} element qaytarmaq istəyir", s_trash_restore: "Fayllar əvvəlki yerinə qayıdacaq.",
+        t_shell: "{bot} TERMİNAL ƏMRİ işə salmaq istəyir", s_shell: "PowerShell əmri aşağıdakı qovluqda icra olunacaq.",
+        danger_shell: "Diqqət: əmr bütün kompüterə toxuna bilər (seçilmiş qovluqlarla məhdud deyil). Nə etdiyini anlamırsınızsa, «Rədd et» basın.",
+        command: "Əmr", folder: "Qovluq",
+        t_screenshot: "{bot} ekranınıza baxmaq istəyir", s_screenshot: "Əsas monitorun görüntüsü bota göndəriləcək — ekranda şəxsi məlumat varsa, əvvəl bağlayın.",
+        t_click: "{bot} ekranda klikləmək istəyir", s_click: "Siçan göstərilən nöqtəyə gedib basacaq.",
+        t_type: "{bot} mətn yazmaq istəyir", s_type: "Mətn hazırda açıq olan pəncərəyə yazılacaq.",
+        t_key: "{bot} düymə basmaq istəyir", s_key: "Klaviatura qısayolu açıq pəncərəyə göndəriləcək.", action: "Əməl",
         file: "Fayl", target: "Hədəf", items: "Elementlər", content: "Mətn", chars: "{n} simvol", more: "… (davamı var)", more_items: "… və daha {n}",
         create: "yeni fayl", overwrite: "üzərinə yazılır — köhnə məzmun silinir", append: "sonuna əlavə",
         ow_warn: "Eyni adlı fayllar əvəz olunacaq (köhnələri Zibil qutusuna gedir).",
@@ -126,6 +133,13 @@ const L = {
         t_clipboard_get: "{bot} panoyu okumak istiyor", s_clipboard_get: "Panoda şifre veya kişisel metin olabilir.",
         t_clipboard_set: "{bot} panoya metin koymak istiyor", s_clipboard_set: "Sonra Ctrl+V ile istediğiniz yere yapıştırabilirsiniz.",
         t_trash_restore: "{bot} Geri Dönüşüm Kutusu’ndan {n} öğe geri almak istiyor", s_trash_restore: "Dosyalar eski yerlerine dönecek.",
+        t_shell: "{bot} TERMİNAL KOMUTU çalıştırmak istiyor", s_shell: "PowerShell komutu aşağıdaki klasörde çalışacak.",
+        danger_shell: "Dikkat: komut tüm bilgisayara erişebilir (seçili klasörlerle sınırlı değil). Ne yaptığını anlamıyorsanız «Reddet»e basın.",
+        command: "Komut", folder: "Klasör",
+        t_screenshot: "{bot} ekranınıza bakmak istiyor", s_screenshot: "Ana monitörün görüntüsü bota gönderilecek — ekranda kişisel bilgi varsa önce kapatın.",
+        t_click: "{bot} ekranda tıklamak istiyor", s_click: "Fare gösterilen noktaya gidip tıklayacak.",
+        t_type: "{bot} metin yazmak istiyor", s_type: "Metin şu an açık olan pencereye yazılacak.",
+        t_key: "{bot} tuşa basmak istiyor", s_key: "Klavye kısayolu açık pencereye gönderilecek.", action: "İşlem",
         file: "Dosya", target: "Hedef", items: "Öğeler", content: "Metin", chars: "{n} karakter", more: "… (devamı var)", more_items: "… ve {n} tane daha",
         create: "yeni dosya", overwrite: "üzerine yazılır — eski içerik silinir", append: "sonuna ekleme",
         ow_warn: "Aynı adlı dosyalar değiştirilecek (eskileri Geri Dönüşüm Kutusu’na gider).",
@@ -145,6 +159,13 @@ const L = {
         t_clipboard_get: "{bot} хочет прочитать буфер обмена", s_clipboard_get: "В буфере могут быть пароли или личный текст.",
         t_clipboard_set: "{bot} хочет поместить текст в буфер", s_clipboard_set: "Потом его можно вставить через Ctrl+V.",
         t_trash_restore: "{bot} хочет восстановить из Корзины: {n}", s_trash_restore: "Файлы вернутся на прежнее место.",
+        t_shell: "{bot} хочет выполнить КОМАНДУ ТЕРМИНАЛА", s_shell: "Команда PowerShell будет выполнена в папке ниже.",
+        danger_shell: "Внимание: команда может затронуть весь компьютер (не только выбранные папки). Если не понимаете, что она делает, нажмите «Отклонить».",
+        command: "Команда", folder: "Папка",
+        t_screenshot: "{bot} хочет посмотреть на ваш экран", s_screenshot: "Снимок основного монитора будет отправлен боту — закройте личное, если оно на экране.",
+        t_click: "{bot} хочет кликнуть на экране", s_click: "Курсор переместится в указанную точку и нажмёт.",
+        t_type: "{bot} хочет напечатать текст", s_type: "Текст будет введён в открытое сейчас окно.",
+        t_key: "{bot} хочет нажать клавиши", s_key: "Сочетание клавиш будет отправлено в открытое окно.", action: "Действие",
         file: "Файл", target: "Куда", items: "Элементы", content: "Текст", chars: "{n} симв.", more: "… (продолжение)", more_items: "… и ещё {n}",
         create: "новый файл", overwrite: "перезапись — старое содержимое удалится", append: "дописать в конец",
         ow_warn: "Файлы с тем же именем будут заменены (старые попадут в Корзину).",
@@ -164,6 +185,13 @@ const L = {
         t_clipboard_get: "{bot} wants to read your clipboard", s_clipboard_get: "Your clipboard may contain passwords or private text.",
         t_clipboard_set: "{bot} wants to put text on your clipboard", s_clipboard_set: "You can then paste it anywhere with Ctrl+V.",
         t_trash_restore: "{bot} wants to restore {n} item(s) from the Recycle Bin", s_trash_restore: "Files will return to where they were.",
+        t_shell: "{bot} wants to run a TERMINAL COMMAND", s_shell: "The PowerShell command will run in the folder below.",
+        danger_shell: "Warning: a command can affect your whole computer (not just the chosen folders). If you don’t understand what it does, click “Deny”.",
+        command: "Command", folder: "Folder",
+        t_screenshot: "{bot} wants to look at your screen", s_screenshot: "A picture of your main monitor will be sent to the bot — close anything private first.",
+        t_click: "{bot} wants to click on the screen", s_click: "The mouse will move to the point shown and click.",
+        t_type: "{bot} wants to type text", s_type: "The text will be typed into the window that is open now.",
+        t_key: "{bot} wants to press keys", s_key: "The keyboard shortcut will be sent to the open window.", action: "Action",
         file: "File", target: "Target", items: "Items", content: "Text", chars: "{n} characters", more: "… (continues)", more_items: "… and {n} more",
         create: "new file", overwrite: "overwrite — old content will be lost", append: "append to end",
         ow_warn: "Files with the same name will be replaced (old ones go to the Recycle Bin).",
@@ -183,6 +211,13 @@ const L = {
         t_clipboard_get: "{bot} 想要读取剪贴板", s_clipboard_get: "剪贴板中可能有密码或私人文本。",
         t_clipboard_set: "{bot} 想要把文本放到剪贴板", s_clipboard_set: "之后可用 Ctrl+V 粘贴到任何地方。",
         t_trash_restore: "{bot} 想要从回收站恢复 {n} 个项目", s_trash_restore: "文件将回到原来的位置。",
+        t_shell: "{bot} 想要运行终端命令", s_shell: "PowerShell 命令将在下面的文件夹中运行。",
+        danger_shell: "注意：命令可以影响整台电脑（不限于所选文件夹）。如果您不理解它的作用，请点击“拒绝”。",
+        command: "命令", folder: "文件夹",
+        t_screenshot: "{bot} 想要查看您的屏幕", s_screenshot: "主显示器的截图将发送给机器人 — 如屏幕上有私人内容，请先关闭。",
+        t_click: "{bot} 想要在屏幕上点击", s_click: "鼠标将移动到所示位置并点击。",
+        t_type: "{bot} 想要输入文本", s_type: "文本将输入到当前打开的窗口。",
+        t_key: "{bot} 想要按键", s_key: "键盘快捷键将发送到当前窗口。", action: "操作",
         file: "文件", target: "目标", items: "项目", content: "文本", chars: "{n} 个字符", more: "…（未完）", more_items: "… 还有 {n} 个",
         create: "新文件", overwrite: "覆盖 — 旧内容将丢失", append: "追加到末尾",
         ow_warn: "同名文件将被替换（旧文件移到回收站）。",
@@ -215,20 +250,23 @@ document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") decide(f
   let r;
   try { r = await inv("approval_get"); } catch (e) { return; }
   const isUrl = r.op === "open" && /^https?:\/\//.test(r.path || "");
-  const key = r.danger ? "open_danger" : (isUrl ? "open_url" : r.op);
+  const key = r.danger && r.op === "open" ? "open_danger" : (isUrl ? "open_url" : r.op);
   const vars = { bot: r.bot_name, n: r.count || 1 };
   $("h").textContent = fmt(T["t_" + key] || r.op, vars);
   $("sub").textContent = fmt(T["s_" + key] || "", vars);
   const icons = { read: "📄", write: "✎", move: "↪", copy: "⧉", delete: "🗑", mkdir: "📁", open: "↗",
-                  zip: "🗜", unzip: "🗜", clipboard_get: "📋", clipboard_set: "📋", trash_restore: "♻" };
+                  zip: "🗜", unzip: "🗜", clipboard_get: "📋", clipboard_set: "📋", trash_restore: "♻",
+                  shell: "⌨", screenshot: "🖥", click: "🖱", type: "⌨", key: "⌨" };
   $("ico").textContent = icons[r.op] || "•";
-  if (r.danger) { $("ico").classList.add("d"); $("danger").textContent = T.danger; $("danger").classList.remove("hidden"); }
-  else if (["write", "move", "delete", "unzip"].includes(r.op)) $("ico").classList.add("w");
+  // Terminalın öz xəbərdarlığı var: o, proqram faylı deyil, istənilən əmrdir.
+  if (r.danger) { $("ico").classList.add("d"); $("danger").textContent = r.op === "shell" ? T.danger_shell : T.danger; $("danger").classList.remove("hidden"); }
+  else if (["write", "move", "delete", "unzip", "click", "type", "key"].includes(r.op)) $("ico").classList.add("w");
 
   // Tək yol (fayl/hədəf) — çoxlu elementdə siyahı göstərilir.
   const multi = (r.items || []).length > 0 && !(r.op === "unzip");
   if (r.path || r.full_path) {
-    $("t_file").textContent = (r.op === "zip" || r.op === "unzip") ? T.target : T.file;
+    $("t_file").textContent = (r.op === "zip" || r.op === "unzip") ? T.target
+      : r.op === "shell" ? T.folder : (r.op === "click" || r.op === "key") ? T.action : T.file;
     $("path").textContent = r.op === "zip" ? "" : (r.path || "");
     $("full").textContent = r.full_path || "";
   }
@@ -249,6 +287,7 @@ document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") decide(f
       $("mode").textContent = T[m] || m;
       $("mode").classList.add(m);
     }
+    if (r.op === "shell") $("t_content").textContent = T.command;
     $("chars").textContent = fmt(T.chars, { n: r.content_chars || 0 });
     const more = (r.content_chars || 0) > (r.preview || "").length;
     $("preview").textContent = (r.preview || "") + (more ? "\n" + T.more : "");

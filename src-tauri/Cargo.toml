@@ -1,6 +1,6 @@
 [package]
 name = "kalbi-dost"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 
 [lib]
@@ -43,6 +43,9 @@ futures-util = { version = "0.3", default-features = false, features = ["sink", 
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # Silmə = Windows Zibil qutusu (IFileOperation). Həmişəlik silmə qəsdən yoxdur.
 trash = "5"
+# Qovluq adlarını müqayisə: "ü" iki cür kodlana bilər (NFC/NFD), "Masaustu" = "Masaüstü".
+# Lock-da artıq var (tranzitiv) — yeni nüsxə gəlmir.
+unicode-normalization = "0.1"
 # Sənəd mətni: docx/pptx (ZIP içində XML) və ZIP əməliyyatları.
 zip = { version = "9", default-features = false, features = ["deflate"] }
 # Excel/ODS → mətn cədvəl (TSV).
@@ -53,12 +56,24 @@ pdf-extract = "0.12"
 arboard = { version = "3", default-features = false }
 # Disklərdə boş yer, RAM, Windows versiyası (proseslər/istifadəçilər yox).
 sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
+# Ekran görüntüsünü kiçildib JPEG-ə çevirmək (xcap ilə eyni 0.25 — ikinci nüsxə yox).
+# Hər sistemdə yığılır ki, sıxma kodu Linux sınaqlarında da yoxlansın.
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
 
 [dev-dependencies]
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_Packaging_Appx"] }
+# Ekran görüntüsü (Windows Graphics Capture / GDI) və siçan-klaviatura (SendInput).
+# Yalnız Windows: Linux-da pipewire/X11 tələb edirlər, tətbiq isə Windows üçündür.
+xcap = "0.9"
+enigo = "0.6"
+
+# Linux-da ekran kodunu Xvfb altında sınamaq üçün: RUSTFLAGS="--cfg kdost_screen"
+# (bridge_control.rs). Kompilyator bu adı tanısın, xəbərdarlıq verməsin.
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kdost_screen)"] }
 
 # Buraxılış yığımı: kiçik fayl (endirmə və Store paketi üçün).
 # lto — kodu bütöv optimallaşdırır, strip — debug simvollarını çıxarır.

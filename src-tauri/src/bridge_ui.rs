@@ -38,6 +38,8 @@ pub const SCHEME: &str = "kdost";
 pub const BRIDGE_LABEL: &str = "bridge";
 const APPROVE_PREFIX: &str = "approve-";
 const ACTIVITY_MAX: usize = 30;
+/// ui/*.html-dəki --bg (#14121a) — pəncərənin öz fonu da eyni olsun.
+const UI_BG: tauri::window::Color = tauri::window::Color(0x14, 0x12, 0x1a, 0xff);
 
 const BRIDGE_HTML: &str = include_str!("../ui/bridge.html");
 const APPROVE_HTML: &str = include_str!("../ui/approve.html");
@@ -264,6 +266,8 @@ pub fn open_bridge_window(app: &AppHandle) {
         .title(t.bridge_title)
         .inner_size(520.0, 680.0)
         .min_inner_size(420.0, 520.0)
+        // Səhifə yüklənənə qədər ağ ekran görünməsin (canlı videoda bir anlıq ağ kadr) — səhifənin fonu
+        .background_color(UI_BG)
         .center()
         .on_navigation(is_ui_url)
         .on_new_window(|_, _| NewWindowResponse::Deny)
@@ -285,6 +289,7 @@ fn open_approve_window(app: &AppHandle, label: &str, req: &ApprovalRequest) -> t
         // Həmişə üstdə: tətbiq tray-də gizli olsa da istifadəçi görsün.
         .always_on_top(true)
         .focused(true)
+        .background_color(UI_BG)
         .center()
         .on_navigation(is_ui_url)
         .on_new_window(|_, _| NewWindowResponse::Deny)
@@ -327,7 +332,7 @@ pub fn bridge_state(window: WebviewWindow, ui: tauri::State<'_, BridgeUi>) -> Re
     let folders: Vec<Value> = b
         .folders()
         .into_iter()
-        .map(|f| json!({ "name": f.name, "path": f.path.display().to_string() }))
+        .map(|f| json!({ "name": f.name, "path": crate::bridge::display_path(&f.path) }))
         .collect();
     let activity: Vec<String> = ui.host.activity.lock().unwrap().iter().cloned().collect();
     Ok(json!({
@@ -390,7 +395,7 @@ pub async fn bridge_add_folder(window: WebviewWindow, ui: tauri::State<'_, Bridg
     };
     let path = fp.into_path().map_err(|e| e.to_string())?;
     match b.add_folder(&path) {
-        Ok(f) => Ok(json!({ "name": f.name, "path": f.path.display().to_string() })),
+        Ok(f) => Ok(json!({ "name": f.name, "path": crate::bridge::display_path(&f.path) })),
         Err(FolderError::AlreadyAdded) => Err("already_added".into()),
         Err(FolderError::TooBroad) => Err("too_broad".into()),
         Err(FolderError::NotADirectory) => Err("not_a_directory".into()),
