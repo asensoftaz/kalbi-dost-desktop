@@ -125,6 +125,135 @@ pub(super) fn op_shell(folders: &[Folder], command: &str, cwd: &str, timeout: Du
     }))
 }
 
+// ---------------------------------------------------------------------
+// Arxa planda əmr (v0.5.0): quraşdırma, böyük çevirmə — 35 saniyəyə sığmayan iş.
+// Çıxış müvəqqəti fayla yazılır (boru yox — oxuyan olmasa boru dolub prosesi
+// dayandırardı). Bot `shell_status` ilə arabir baxır, lazım olsa `shell_stop`.
+// ---------------------------------------------------------------------
+
+/// Eyni anda ən çox neçə arxa plan əmri (səhvən onlarla proses yığılmasın).
+const BG_MAX_RUNNING: usize = 3;
+/// Bundan uzun işləyən əmr dayandırılır (uzun tapşırığın özü də 30 dəqiqədir).
+const BG_MAX_AGE: Duration = Duration::from_secs(40 * 60);
+/// Bitmiş əmrin qeydi bu qədər saxlanılır (bot nəticəni gec soruşa bilər).
+const BG_KEEP_DONE: Duration = Duration::from_secs(2 * 60 * 60);
+
+struct BgProc {
+    child: Child,
+    log: PathBuf,
+    started: Instant,
+    finished: Option<(Instant, Option<i32>)>,
+    killed: bool,
+}
+
+fn bg_table() -> &'static Mutex<std::collections::HashMap<String, BgProc>> {
+    static T: std::sync::OnceLock<Mutex<std::collections::HashMap<String, BgProc>>> = std::sync::OnceLock::new();
+    T.get_or_init(Default::default)
+}
+
+/// Kimlik: 16 hex simvol. Bot başqa söz göndərsə (yol, əmr) — tapılmadı.
+pub(super) fn valid_bg_id(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn new_bg_id() -> String {
+    // Təsadüfilik üçün kitabxana çəkmirik: vaxt + sayğac + proses id-si hash-lənir.
+    // Kimlik gizli açar deyil — yalnız bu kompüterdəki əmrləri bir-birindən ayırır.
+    use std::hash::{BuildHasher, Hasher};
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    h.write_u64(N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    h.write_u32(std::process::id());
+    format!("{:016x}", h.finish())
+}
+
+/// Vəziyyəti yeniləyir: bitənləri qeyd edir, çox uzun işləyəni dayandırır, köhnə qeydləri silir.
+fn bg_refresh(t: &mut std::collections::HashMap<String, BgProc>) {
+    let now = Instant::now();
+    for p in t.values_mut() {
+        if p.finished.is_some() {
+            continue;
+        }
+        match p.child.try_wait() {
+            Ok(Some(st)) => p.finished = Some((now, st.code())),
+            Ok(None) if p.started.elapsed() > BG_MAX_AGE => {
+                kill_tree(&mut p.child);
+                let _ = p.child.wait();
+                p.killed = true;
+                p.finished = Some((now, None));
+            }
+            Ok(None) => {}
+            Err(_) => p.finished = Some((now, None)),
+        }
+    }
+    t.retain(|_, p| match p.finished {
+        Some((at, _)) if now.duration_since(at) > BG_KEEP_DONE => {
+            let _ = fs::remove_file(&p.log);
+            false
+        }
+        _ => true,
+    });
+}
+
+pub(super) fn op_shell_bg(folders: &[Folder], command: &str, cwd: &str) -> Result<Value, OpError> {
+    let (dir, shown) = shell_cwd(folders, cwd)?;
+    let mut t = bg_table().lock().unwrap();
+    bg_refresh(&mut t);
+    if t.values().filter(|p| p.finished.is_none()).count() >= BG_MAX_RUNNING {
+        return Err(OpError::Other("busy".into()));
+    }
+    let logdir = std::env::temp_dir().join("kalbi-dost");
+    fs::create_dir_all(&logdir).map_err(io_err)?;
+    let id = new_bg_id();
+    let log = logdir.join(format!("sh-{id}.log"));
+    let out = fs::File::create(&log).map_err(io_err)?;
+    let err = out.try_clone().map_err(io_err)?;
+    let mut cmd = shell_command(command);
+    cmd.current_dir(&dir).stdin(Stdio::null()).stdout(out).stderr(err);
+    let child = cmd.spawn().map_err(|e| OpError::Other(format!("shell: {}", truncate_chars(&e.to_string(), 150))))?;
+    t.insert(id.clone(), BgProc { child, log, started: Instant::now(), finished: None, killed: false });
+    Ok(json!({ "id": id, "background": true, "cwd": shown }))
+}
+
+pub(super) fn op_shell_status(id: &str) -> Result<Value, OpError> {
+    let mut t = bg_table().lock().unwrap();
+    bg_refresh(&mut t);
+    let p = t.get(id).ok_or(OpError::NotFound)?;
+    // Faylın yalnız sonu oxunur — böyük quraşdırma jurnalı yaddaşı doldurmasın
+    let mut f = fs::File::open(&p.log).map_err(io_err)?;
+    let len = f.metadata().map_err(io_err)?.len();
+    let start = len.saturating_sub(SHELL_READ_BYTES as u64);
+    std::io::Seek::seek(&mut f, std::io::SeekFrom::Start(start)).map_err(io_err)?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).map_err(io_err)?;
+    let text = clean_clixml(&String::from_utf8_lossy(&buf).replace("\r\n", "\n"));
+    let (output, cut) = head_tail(&text, 2_000, 14_000);
+    let elapsed = p.finished.map(|(at, _)| at.duration_since(p.started)).unwrap_or_else(|| p.started.elapsed());
+    Ok(json!({
+        "id": id,
+        "running": p.finished.is_none(),
+        "exit_code": p.finished.and_then(|(_, c)| c),
+        "timed_out": p.killed,
+        "elapsed_s": elapsed.as_secs(),
+        "output": output,
+        "truncated": cut || start > 0,
+    }))
+}
+
+pub(super) fn op_shell_stop(id: &str) -> Result<Value, OpError> {
+    let mut t = bg_table().lock().unwrap();
+    let p = t.get_mut(id).ok_or(OpError::NotFound)?;
+    let was_running = p.finished.is_none();
+    if was_running {
+        kill_tree(&mut p.child);
+        let _ = p.child.wait();
+        p.killed = true;
+        p.finished = Some((Instant::now(), None));
+    }
+    Ok(json!({ "id": id, "stopped": was_running }))
+}
+
 /// Boru oxuyucusu: ayrıca axında oxuyur, limitdən sonrasını atır.
 struct Capture {
     buf: Arc<Mutex<(Vec<u8>, bool)>>,
@@ -775,6 +904,37 @@ mod tests {
         std::thread::sleep(Duration::from_millis(500));
         let got = fs::read_to_string(&out_file).unwrap_or_default();
         assert_eq!(got, "salam 123\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shell_background() {
+        let dir = tempfile::tempdir().unwrap();
+        let folders = vec![Folder { name: "İş".into(), path: dir.path().to_path_buf() }];
+        let v = op_shell_bg(&folders, "echo başladı; sleep 1; echo bitdi; exit 4", "").unwrap();
+        let id = v["id"].as_str().unwrap().to_string();
+        assert!(valid_bg_id(&id) && v["background"] == true);
+        let s = op_shell_status(&id).unwrap();
+        assert_eq!(s["running"], true);
+        std::thread::sleep(Duration::from_millis(1600));
+        let s = op_shell_status(&id).unwrap();
+        assert_eq!((s["running"].as_bool(), s["exit_code"].as_i64()), (Some(false), Some(4)));
+        assert_eq!(s["output"], "başladı\nbitdi\n");
+        // Dayandırma: uzun əmr öldürülür
+        let v = op_shell_bg(&folders, "sleep 30", "").unwrap();
+        let id2 = v["id"].as_str().unwrap().to_string();
+        assert_eq!(op_shell_stop(&id2).unwrap()["stopped"], true);
+        let s = op_shell_status(&id2).unwrap();
+        assert_eq!((s["running"].as_bool(), s["timed_out"].as_bool()), (Some(false), Some(true)));
+        assert_eq!(op_shell_stop(&id2).unwrap()["stopped"], false);
+        // Eyni anda ən çox 3
+        let ids: Vec<String> = (0..3).map(|_| op_shell_bg(&folders, "sleep 30", "").unwrap()["id"].as_str().unwrap().to_string()).collect();
+        assert_eq!(op_shell_bg(&folders, "true", "").unwrap_err(), OpError::Other("busy".into()));
+        for i in &ids {
+            op_shell_stop(i).unwrap();
+        }
+        assert_eq!(op_shell_status("0123456789abcdef").unwrap_err(), OpError::NotFound);
+        assert!(!valid_bg_id("../../etc") && !valid_bg_id("0123456789ABCDEz"));
     }
 
     #[cfg(unix)]

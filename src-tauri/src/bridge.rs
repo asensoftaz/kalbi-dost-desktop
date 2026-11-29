@@ -722,6 +722,8 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
                 // Yalnız adlar/ölçülər/ümumi məlumat — məzmun yox.
                 Op::List { .. } | Op::Search { .. } | Op::Stats { .. } | Op::Duplicates { .. }
                 | Op::SystemInfo | Op::TrashList | Op::Notify { .. } => false,
+                // Arxa plandakı (artıq təsdiqlənmiş) əmrə baxmaq / onu dayandırmaq — yeni heç nə işə düşmür
+                Op::ShellStatus { .. } | Op::ShellStop { .. } => false,
                 // Nəyisə dəyişən hər şey. Ekran görüntüsü də: ekranda parol, yazışma ola bilər.
                 // Terminal yuxarıda (always) — "Soruşmadan işlə" onu da keçmir.
                 Op::Write { .. } | Op::Move { .. } | Op::Copy { .. } | Op::Delete { .. } | Op::Mkdir { .. }
@@ -759,7 +761,7 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
     // Terminal: əmr işin son vaxtından əvvəl bitməlidir, yoxsa nəticə bazaya
     // yazıla bilməz (vaxtı keçmiş işi finish rədd edir) və bot heç nə bilməz.
     // Vaxt bitəndə proses öldürülür, o vaxta qədərki çıxış göndərilir.
-    if let Op::Shell { timeout_s, .. } = &mut op2 {
+    if let Op::Shell { timeout_s, background: false, .. } = &mut op2 {
         let left = deadline.saturating_duration_since(Instant::now()).saturating_sub(FINISH_MARGIN + Duration::from_secs(1));
         if left < Duration::from_secs(1) {
             return;
@@ -866,7 +868,9 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
             Ok(Precheck { full_path: String::new(), items: paths.iter().take(APPROVAL_ITEMS).cloned().collect(), count: paths.len() })
         }
         Op::ClipboardGet | Op::ClipboardSet { .. } | Op::Notify { .. } | Op::SystemInfo | Op::TrashList
-        | Op::Screenshot | Op::TypeText { .. } => Ok(Precheck { full_path: String::new(), items: vec![], count: 1 }),
+        | Op::Screenshot | Op::TypeText { .. } | Op::ShellStatus { .. } | Op::ShellStop { .. } => {
+            Ok(Precheck { full_path: String::new(), items: vec![], count: 1 })
+        }
         Op::Shell { cwd, .. } => {
             let (abs, _) = control::shell_cwd(folders, cwd).map_err(|e| err(e, cwd))?;
             Ok(Precheck { full_path: display_path(&abs), items: vec![], count: 1 })
@@ -1265,7 +1269,13 @@ enum Op {
     TrashRestore { paths: Vec<String> },
     /// PowerShell əmri. `cwd` seçilmiş qovluqda (boş = ilk qovluq). Həmişə
     /// soruşulur — əmr qovluqlarla məhdudlaşmır (bax `is_dangerous`).
-    Shell { command: String, cwd: String, timeout_s: u64 },
+    /// `background`: arxa planda işləyir (quraşdırma, böyük çevirmə) — dərhal `id` qaytarır,
+    /// nəticəyə `ShellStatus` ilə baxılır (v0.5.0).
+    Shell { command: String, cwd: String, timeout_s: u64, background: bool },
+    /// Arxa plandakı əmrin vəziyyəti və çıxışının sonu.
+    ShellStatus { id: String },
+    /// Arxa plandakı əmri dayandırmaq (bütün proses ağacı).
+    ShellStop { id: String },
     /// Əsas monitorun görüntüsü (≤1280 px JPEG).
     Screenshot,
     /// x/y — son ekran görüntüsündəki piksel (şəklin öz ölçüsündə).
@@ -1395,7 +1405,15 @@ impl Op {
                     .and_then(Value::as_u64)
                     .unwrap_or(control::SHELL_TIMEOUT_DEFAULT)
                     .clamp(1, control::SHELL_TIMEOUT_MAX);
-                Op::Shell { command, cwd, timeout_s }
+                let background = args.get("background").and_then(Value::as_bool).unwrap_or(false);
+                Op::Shell { command, cwd, timeout_s, background }
+            }
+            "shell_status" | "shell_stop" => {
+                let id = s("id");
+                if !control::valid_bg_id(&id) {
+                    return Err(OpError::NotFound);
+                }
+                if op == "shell_status" { Op::ShellStatus { id } } else { Op::ShellStop { id } }
             }
             "screenshot" => Op::Screenshot,
             "click" => {
@@ -1450,6 +1468,8 @@ impl Op {
             Op::TrashList => "trash_list",
             Op::TrashRestore { .. } => "trash_restore",
             Op::Shell { .. } => "shell",
+            Op::ShellStatus { .. } => "shell_status",
+            Op::ShellStop { .. } => "shell_stop",
             Op::Screenshot => "screenshot",
             Op::Click { .. } => "click",
             Op::TypeText { .. } => "type",
@@ -1481,7 +1501,8 @@ impl Op {
             }
             Op::Shell { cwd, .. } => cwd,
             Op::ClipboardGet | Op::ClipboardSet { .. } | Op::Notify { .. } | Op::SystemInfo | Op::TrashList
-            | Op::Screenshot | Op::Click { .. } | Op::TypeText { .. } | Op::Key { .. } => "",
+            | Op::Screenshot | Op::Click { .. } | Op::TypeText { .. } | Op::Key { .. }
+            | Op::ShellStatus { .. } | Op::ShellStop { .. } => "",
         }
     }
 
@@ -1489,7 +1510,11 @@ impl Op {
     fn label(&self) -> String {
         // Yolu olmayanlar: siyahıda nə edildiyi görünsün.
         match self {
-            Op::Shell { command, .. } => return format!("shell · {}", truncate_chars(&command.replace('\n', " "), 80)),
+            Op::Shell { command, background, .. } => {
+                return format!("shell{} · {}", if *background { " (bg)" } else { "" }, truncate_chars(&command.replace('\n', " "), 80))
+            }
+            Op::ShellStatus { id } => return format!("shell_status · {id}"),
+            Op::ShellStop { id } => return format!("shell_stop · {id}"),
             Op::Click { x, y, button, double } => {
                 let b = if button == "left" { String::new() } else { format!(" {button}") };
                 return format!("click · {x:.0},{y:.0}{b}{}", if *double { " ×2" } else { "" });
@@ -1672,9 +1697,12 @@ fn execute(folders: &[Folder], op: &Op, host: &dyn Host) -> Result<Value, OpErro
         Op::TrashRestore { paths } => return extra::op_trash_restore(folders, paths),
         Op::Zip { paths, to } => return extra::op_zip(folders, paths, to),
         Op::Unzip { path, to } => return extra::op_unzip(folders, path, to),
-        Op::Shell { command, cwd, timeout_s } => {
+        Op::Shell { command, cwd, background: true, .. } => return control::op_shell_bg(folders, command, cwd),
+        Op::Shell { command, cwd, timeout_s, background: false } => {
             return control::op_shell(folders, command, cwd, Duration::from_secs(*timeout_s))
         }
+        Op::ShellStatus { id } => return control::op_shell_status(id),
+        Op::ShellStop { id } => return control::op_shell_stop(id),
         Op::Screenshot => return control::op_screenshot(),
         Op::Click { x, y, button, double } => return control::op_click(*x, *y, button, *double),
         Op::TypeText { text } => return control::op_type(text),
@@ -1702,7 +1730,8 @@ fn execute(folders: &[Folder], op: &Op, host: &dyn Host) -> Result<Value, OpErro
         // Yuxarıda qaytarılıb — bura çatmır.
         Op::ClipboardGet | Op::ClipboardSet { .. } | Op::SystemInfo | Op::Notify { .. } | Op::Open { .. }
         | Op::TrashList | Op::TrashRestore { .. } | Op::Zip { .. } | Op::Unzip { .. } | Op::Shell { .. }
-        | Op::Screenshot | Op::Click { .. } | Op::TypeText { .. } | Op::Key { .. } => Err(OpError::Unsupported),
+        | Op::Screenshot | Op::Click { .. } | Op::TypeText { .. } | Op::Key { .. }
+        | Op::ShellStatus { .. } | Op::ShellStop { .. } => Err(OpError::Unsupported),
     }
 }
 
