@@ -282,7 +282,7 @@ fn open_approve_window(app: &AppHandle, label: &str, req: &ApprovalRequest) -> t
     let title = format!("{} — {}", req.bot_name, t.approve_title);
     let w = WebviewWindowBuilder::new(app, label, WebviewUrl::CustomProtocol(ui_url("approve.html")))
         .title(title)
-        .inner_size(520.0, if req.preview.is_some() || req.items.len() > 1 { 600.0 } else { 420.0 })
+        .inner_size(520.0, if req.preview.is_some() || req.items.len() > 1 { 640.0 } else { 460.0 })
         .resizable(false)
         .minimizable(false)
         .maximizable(false)
@@ -343,6 +343,7 @@ pub fn bridge_state(window: WebviewWindow, ui: tauri::State<'_, BridgeUi>) -> Re
         "folders": folders,
         "read_policy": b.read_policy(),
         "trust": b.trust(),
+        "trust_left_s": b.trust_left_secs(),
         "activity": activity,
         "version": window.app_handle().package_info().version.to_string(),
     }))
@@ -440,14 +441,23 @@ pub fn approval_get(window: WebviewWindow, ui: tauri::State<'_, BridgeUi>) -> Re
 /// Qərar. Pəncərənin adı = işin açarı: başqa pəncərə (o cümlədən sayt)
 /// bu işə qərar verə bilməz, hətta job_id-ni bilsə belə.
 #[tauri::command]
-pub fn approval_decide(window: WebviewWindow, ui: tauri::State<'_, BridgeUi>, allow: bool) -> Result<(), String> {
+pub fn approval_decide(window: WebviewWindow, ui: tauri::State<'_, BridgeUi>, allow: bool, minutes: Option<u32>) -> Result<(), String> {
     let tx = {
         let mut map = ui.host.pending.lock().unwrap();
         let p = map.get_mut(window.label()).ok_or("not_found")?;
         p.tx.take()
     };
     if let Some(tx) = tx {
-        let _ = tx.send(if allow { Decision::Allow } else { Decision::Deny });
+        // minutes: pəncərənin "15 dəqiqə soruşma" düyməsi. Dəyər tətbiqdə sabitdir (TEMP_TRUST) —
+        // səhifə başqa rəqəm göndərsə də uzun müddət açıla bilməz.
+        let d = if !allow {
+            Decision::Deny
+        } else if minutes.is_some() {
+            Decision::AllowFor(crate::bridge::TEMP_TRUST)
+        } else {
+            Decision::Allow
+        };
+        let _ = tx.send(d);
     }
     // Pəncərəni WindowGuard bağlayır (future cavabı alan kimi).
     Ok(())

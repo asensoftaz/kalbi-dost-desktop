@@ -108,7 +108,14 @@ pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
 pub enum Decision {
     Allow,
     Deny,
+    /// İcazə + bu müddət ərzində soruşmadan işlə (uzun tapşırıqda hər klik üçün pəncərə
+    /// açılmasın — canlı sınaq 29.11: 44 addımda onlarla təsdiq). Təhlükəli əməliyyatlar
+    /// (terminal, proqram işə salmaq) yenə soruşulur.
+    AllowFor(Duration),
 }
+
+/// Pəncərədəki "15 dəqiqə soruşma" düyməsinin müddəti.
+pub const TEMP_TRUST: Duration = Duration::from_secs(15 * 60);
 
 /// Təsdiq pəncərəsinə gedən məlumat. Hamısı insan oxuyacağı formadadır.
 #[derive(Clone, Debug, Serialize)]
@@ -287,6 +294,14 @@ struct Inner {
     /// açılanda həmişə təsdiqli rejimə qayıdır. Unudulmuş açar həftələrlə
     /// açıq qalmasın deyə qəsdən belədir.
     trust: std::sync::atomic::AtomicBool,
+    /// Müvəqqəti "soruşmadan işlə" (Decision::AllowFor) — vaxtı keçəndə özü sönür.
+    trust_until: Mutex<Option<Instant>>,
+}
+
+impl Inner {
+    fn trust_active(&self) -> bool {
+        self.trust.load(Ordering::Relaxed) || self.trust_until.lock().unwrap().is_some_and(|t| Instant::now() < t)
+    }
 }
 
 /// Bir RPC cavabı və ya şəbəkə xətası.
@@ -325,6 +340,7 @@ impl Bridge {
                 last_status: Mutex::new(None),
                 in_flight: Mutex::new(HashSet::new()),
                 trust: std::sync::atomic::AtomicBool::new(false),
+                trust_until: Mutex::new(None),
             }),
         }
     }
@@ -358,11 +374,20 @@ impl Bridge {
     /// təsdiq istəmir; qovluq sərhədi, icra olunan fayl qadağası və silmənin
     /// Zibil qutusuna getməsi yenə qüvvədədir.
     pub fn trust(&self) -> bool {
-        self.inner.trust.load(Ordering::Relaxed)
+        self.inner.trust_active()
     }
 
+    /// Müvəqqəti rejimin qalan saniyələri (0 = yoxdur). Pəncərədə "12 dəq qalıb" üçün.
+    pub fn trust_left_secs(&self) -> u64 {
+        self.inner.trust_until.lock().unwrap().map(|t| t.saturating_duration_since(Instant::now()).as_secs()).unwrap_or(0)
+    }
+
+    /// Söndürmək müvəqqəti rejimi də söndürür — istifadəçi "dayan" deyirsə, hamısı dayanır.
     pub fn set_trust(&self, on: bool) {
         self.inner.trust.store(on, Ordering::Relaxed);
+        if !on {
+            *self.inner.trust_until.lock().unwrap() = None;
+        }
     }
 
     pub fn set_read_policy(&self, p: ReadPolicy) -> io::Result<()> {
@@ -711,7 +736,7 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
         }
     };
 
-    let trust = inner.trust.load(Ordering::Relaxed);
+    let trust = inner.trust_active();
     // Proqram işə salmaq ən riskli addımdır — rejimdən asılı olmayaraq soruşulur.
     let always = op.is_dangerous();
     let needs_approval = always
@@ -738,6 +763,14 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
         let fut = inner.host.approve(req);
         match tokio::time::timeout(remaining, fut).await {
             Ok(Decision::Allow) => {}
+            Ok(Decision::AllowFor(d)) => {
+                // Təhlükəli əməliyyatın pəncərəsində bu düymə yoxdur; olsa da müvəqqəti rejim
+                // onları keçmir (`always`). Yenə də ehtiyat üçün yalnız adi əməliyyatda qəbul edirik.
+                if !always {
+                    *inner.trust_until.lock().unwrap() = Some(Instant::now() + d);
+                    inner.host.activity(format!("⚡ {} dəq soruşmadan", d.as_secs() / 60));
+                }
+            }
             Ok(Decision::Deny) => {
                 inner.host.activity(format!("✕ {}", op.label()));
                 inner.finish(token, &job.id, "denied", None, None).await;

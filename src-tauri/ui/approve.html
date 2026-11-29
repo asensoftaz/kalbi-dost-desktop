@@ -87,6 +87,10 @@
     <button id="deny" disabled></button>
     <button id="allow" class="allow" disabled></button>
   </div>
+  <!-- Uzun tapşırıqda hər addım üçün soruşulmasın: 15 dəqiqə soruşmadan (terminalda görünmür) -->
+  <div class="btns" style="margin-top:8px">
+    <button id="allow15" class="hidden" disabled></button>
+  </div>
 
 <script>
 "use strict";
@@ -114,6 +118,7 @@ const L = {
         t_click: "{bot} ekranda klikləmək istəyir", s_click: "Siçan göstərilən nöqtəyə gedib basacaq.",
         t_type: "{bot} mətn yazmaq istəyir", s_type: "Mətn hazırda açıq olan pəncərəyə yazılacaq.",
         t_key: "{bot} düymə basmaq istəyir", s_key: "Klaviatura qısayolu açıq pəncərəyə göndəriləcək.", action: "Əməl",
+        allow15: "İcazə ver və 15 dəqiqə soruşma",
         file: "Fayl", target: "Hədəf", items: "Elementlər", content: "Mətn", chars: "{n} simvol", more: "… (davamı var)", more_items: "… və daha {n}",
         create: "yeni fayl", overwrite: "üzərinə yazılır — köhnə məzmun silinir", append: "sonuna əlavə",
         ow_warn: "Eyni adlı fayllar əvəz olunacaq (köhnələri Zibil qutusuna gedir).",
@@ -140,6 +145,7 @@ const L = {
         t_click: "{bot} ekranda tıklamak istiyor", s_click: "Fare gösterilen noktaya gidip tıklayacak.",
         t_type: "{bot} metin yazmak istiyor", s_type: "Metin şu an açık olan pencereye yazılacak.",
         t_key: "{bot} tuşa basmak istiyor", s_key: "Klavye kısayolu açık pencereye gönderilecek.", action: "İşlem",
+        allow15: "İzin ver ve 15 dakika sorma",
         file: "Dosya", target: "Hedef", items: "Öğeler", content: "Metin", chars: "{n} karakter", more: "… (devamı var)", more_items: "… ve {n} tane daha",
         create: "yeni dosya", overwrite: "üzerine yazılır — eski içerik silinir", append: "sonuna ekleme",
         ow_warn: "Aynı adlı dosyalar değiştirilecek (eskileri Geri Dönüşüm Kutusu’na gider).",
@@ -166,6 +172,7 @@ const L = {
         t_click: "{bot} хочет кликнуть на экране", s_click: "Курсор переместится в указанную точку и нажмёт.",
         t_type: "{bot} хочет напечатать текст", s_type: "Текст будет введён в открытое сейчас окно.",
         t_key: "{bot} хочет нажать клавиши", s_key: "Сочетание клавиш будет отправлено в открытое окно.", action: "Действие",
+        allow15: "Разрешить и не спрашивать 15 минут",
         file: "Файл", target: "Куда", items: "Элементы", content: "Текст", chars: "{n} симв.", more: "… (продолжение)", more_items: "… и ещё {n}",
         create: "новый файл", overwrite: "перезапись — старое содержимое удалится", append: "дописать в конец",
         ow_warn: "Файлы с тем же именем будут заменены (старые попадут в Корзину).",
@@ -192,6 +199,7 @@ const L = {
         t_click: "{bot} wants to click on the screen", s_click: "The mouse will move to the point shown and click.",
         t_type: "{bot} wants to type text", s_type: "The text will be typed into the window that is open now.",
         t_key: "{bot} wants to press keys", s_key: "The keyboard shortcut will be sent to the open window.", action: "Action",
+        allow15: "Allow and don’t ask for 15 minutes",
         file: "File", target: "Target", items: "Items", content: "Text", chars: "{n} characters", more: "… (continues)", more_items: "… and {n} more",
         create: "new file", overwrite: "overwrite — old content will be lost", append: "append to end",
         ow_warn: "Files with the same name will be replaced (old ones go to the Recycle Bin).",
@@ -218,6 +226,7 @@ const L = {
         t_click: "{bot} 想要在屏幕上点击", s_click: "鼠标将移动到所示位置并点击。",
         t_type: "{bot} 想要输入文本", s_type: "文本将输入到当前打开的窗口。",
         t_key: "{bot} 想要按键", s_key: "键盘快捷键将发送到当前窗口。", action: "操作",
+        allow15: "允许，并在 15 分钟内不再询问",
         file: "文件", target: "目标", items: "项目", content: "文本", chars: "{n} 个字符", more: "…（未完）", more_items: "… 还有 {n} 个",
         create: "新文件", overwrite: "覆盖 — 旧内容将丢失", append: "追加到末尾",
         ow_warn: "同名文件将被替换（旧文件移到回收站）。",
@@ -232,16 +241,18 @@ const fmt = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => String(o[k]));
 
 $("deny").textContent = T.deny;
 $("allow").textContent = T.allow;
+$("allow15").textContent = T.allow15;
 $("t_file").textContent = T.file;
 $("t_content").textContent = T.content;
 
 let decided = false;
-async function decide(allow) {
+async function decide(allow, minutes) {
   if (decided) return;
   decided = true;
-  $("deny").disabled = true; $("allow").disabled = true;
-  try { await inv("approval_decide", { allow }); } catch (e) { /* pəncərə bağlanır */ }
+  $("deny").disabled = true; $("allow").disabled = true; $("allow15").disabled = true;
+  try { await inv("approval_decide", minutes ? { allow, minutes } : { allow }); } catch (e) { /* pəncərə bağlanır */ }
 }
+$("allow15").addEventListener("click", () => decide(true, 15));
 $("deny").addEventListener("click", () => decide(false));
 $("allow").addEventListener("click", () => decide(true));
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") decide(false); });
@@ -259,6 +270,8 @@ document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") decide(f
                   shell: "⌨", screenshot: "🖥", click: "🖱", type: "⌨", key: "⌨" };
   $("ico").textContent = icons[r.op] || "•";
   // Terminalın öz xəbərdarlığı var: o, proqram faylı deyil, istənilən əmrdir.
+  // Terminal və proqram işə salmaq müvəqqəti rejimə düşmür — düymə yalnız adi əməliyyatda
+  if (!r.danger) $("allow15").classList.remove("hidden");
   if (r.danger) { $("ico").classList.add("d"); $("danger").textContent = r.op === "shell" ? T.danger_shell : T.danger; $("danger").classList.remove("hidden"); }
   else if (["write", "move", "delete", "unzip", "click", "type", "key"].includes(r.op)) $("ico").classList.add("w");
 
@@ -296,7 +309,7 @@ document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") decide(f
   // "Rədd et" fokusda: təsadüfi Enter/boşluq icazə vermir.
   setTimeout(() => {
     if (decided) return;
-    $("deny").disabled = false; $("allow").disabled = false;
+    $("deny").disabled = false; $("allow").disabled = false; $("allow15").disabled = false;
     $("deny").focus();
   }, 800);
 
