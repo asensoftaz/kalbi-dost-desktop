@@ -35,6 +35,9 @@ const SHELL_READ_BYTES: usize = 512 * 1024;
 const SHELL_OUT_HEAD: usize = 6_000;
 const SHELL_OUT_TAIL: usize = 12_000;
 pub(super) const TYPE_MAX_CHARS: usize = 2_000;
+/// Bir dəfəyə göndərilən simvol (bax `native::type_text`).
+#[cfg(any(windows, kdost_screen))]
+const TYPE_CHUNK: usize = 40;
 pub(super) const KEY_REPEAT_MAX: u32 = 20;
 /// Ekran görüntüsünün uzun tərəfi. 1280 — modelin oxuya biləcəyi detal ilə
 /// ölçü (≈150–300 KB) arasında orta; baza nəticəni 1 MB-a qədər qəbul edir.
@@ -651,9 +654,30 @@ mod native {
         Ok(json!({ "clicked": [x.floor(), y.floor()], "button": button, "double": double }))
     }
 
+    /// Mətni yazır. NİYƏ hissə-hissə: enigo 0.6 Windows-da "\n" üçün həm Enter, həm də
+    /// ayrıca "\n" simvolu göndərir — Notepad-da ilk sətirdən sonrası nöqtələrə dönürdü
+    /// (canlı sınaq 29.11). Ona görə sətirləri və tabları özümüz ayırırıq (Enter/Tab ayrıca
+    /// düymə kimi), uzun sətri isə kiçik hissələrlə göndəririk ki, giriş növbəsi daşmasın.
     pub(super) fn type_text(text: &str) -> Result<Value, OpError> {
         let mut e = enigo()?;
-        e.text(text).map_err(screen_err)?;
+        let norm = text.replace("\r\n", "\n").replace('\r', "\n");
+        for (i, line) in norm.split('\n').enumerate() {
+            if i > 0 {
+                e.key(Key::Return, Direction::Click).map_err(screen_err)?;
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            for (j, part) in line.split('\t').enumerate() {
+                if j > 0 {
+                    e.key(Key::Tab, Direction::Click).map_err(screen_err)?;
+                }
+                let chars: Vec<char> = part.chars().collect();
+                for chunk in chars.chunks(TYPE_CHUNK) {
+                    let s: String = chunk.iter().collect();
+                    e.text(&s).map_err(screen_err)?;
+                    std::thread::sleep(Duration::from_millis(12));
+                }
+            }
+        }
         Ok(json!({ "typed": text.chars().count() }))
     }
 
@@ -899,11 +923,13 @@ mod tests {
         assert!(loc.starts_with("x:960 y:540"), "{loc}");
         assert_eq!(op_click(1280.0, 0.0, "left", false).unwrap_err(), OpError::Other("bad_coordinates".into()));
         // Yazı + Enter → xterm-dəki `cat` faylına düşür
-        op_type("salam 123").unwrap();
+        // Çoxsətirli mətn: sətirlər Enter ilə ayrılır, artıq simvol düşmür (Notepad xətası 29.11)
+        // (ASCII: Xvfb-dəki xterm UTF-8 lokalında deyil; Windows-da Unicode KEYEVENTF_UNICODE ilə gedir)
+        op_type("salam 123\nikinci setir uzun-uzun-uzun-uzun-uzun-uzun-uzun-uzun-uzun\r\nuc\tson").unwrap();
         op_key(&parse_keys("enter").unwrap(), 1).unwrap();
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(1500));
         let got = fs::read_to_string(&out_file).unwrap_or_default();
-        assert_eq!(got, "salam 123\n");
+        assert_eq!(got, "salam 123\nikinci setir uzun-uzun-uzun-uzun-uzun-uzun-uzun-uzun-uzun\nuc\tson\n");
     }
 
     #[cfg(unix)]
