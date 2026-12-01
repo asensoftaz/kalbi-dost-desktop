@@ -118,6 +118,20 @@ const L = {
         t_click: "{bot} ekranda klikləmək istəyir", s_click: "Siçan göstərilən nöqtəyə gedib basacaq.",
         t_type: "{bot} mətn yazmaq istəyir", s_type: "Mətn hazırda açıq olan pəncərəyə yazılacaq.",
         t_key: "{bot} düymə basmaq istəyir", s_key: "Klaviatura qısayolu açıq pəncərəyə göndəriləcək.", action: "Əməl",
+        t_screenshot_mon: "{bot} ekranınıza baxmaq istəyir", s_screenshot_mon: "Göstərilən monitorun görüntüsü bota göndəriləcək — ekranda şəxsi məlumat varsa, əvvəl bağlayın.",
+        t_scroll: "{bot} səhifəni sürüşdürmək istəyir", s_scroll: "Siçan təkəri göstərilən nöqtədə fırlanacaq.",
+        t_drag: "{bot} nəyisə sürükləmək istəyir", s_drag: "Siçanın sol düyməsi basılı saxlanıb bir nöqtədən o birinə aparılacaq.",
+        t_hover: "{bot} siçanı bir yerə gətirmək istəyir", s_hover: "Siçan göstərilən nöqtəyə gələcək (basmadan) — menyu açıla bilər.",
+        t_windows: "{bot} açıq pəncərələrin siyahısına baxmaq istəyir", s_windows: "Pəncərə başlıqları və proqram adları bota göndəriləcək.",
+        t_focus_window: "{bot} pəncərəni önə gətirmək istəyir", s_focus_window: "Seçilmiş pəncərə açılıb ön plana keçəcək.",
+        t_browser_open: "{bot} Dost brauzerində sayt açmaq istəyir", s_browser_open: "Sayt ayrıca «Dost brauzeri» pəncərəsində açılacaq (sizin əsas brauzerinizə toxunmur).",
+        t_browser_read: "{bot} brauzerdəki səhifəni oxumaq istəyir", s_browser_read: "Açıq səhifənin mətni bota göndəriləcək (parol sahələri heç vaxt oxunmur).",
+        t_browser_click: "{bot} brauzerdə klikləmək istəyir", s_browser_click: "Səhifədəki göstərilən elementə basılacaq.",
+        t_browser_type: "{bot} brauzerdə yazmaq istəyir", s_browser_type: "Mətn səhifədəki sahəyə yazılacaq. Parol sahəsinə bot yaza bilməz.",
+        t_browser_back: "{bot} brauzerdə geri qayıtmaq istəyir", s_browser_back: "Əvvəlki səhifəyə qayıdılacaq.",
+        t_browser_screenshot: "{bot} brauzerdəki səhifəyə baxmaq istəyir", s_browser_screenshot: "Dost brauzerinin görüntüsü bota göndəriləcək.",
+        danger_input: "Diqqət: bu, proqram və ya əmr işə sala bilər (Win düyməsi, terminal, Tapşırıq meneceri, Explorer). Nə etdiyini anlamırsınızsa, «Rədd et» basın.",
+        site: "Sayt",
         allow15: "İcazə ver və 15 dəqiqə soruşma",
         file: "Fayl", target: "Hədəf", items: "Elementlər", content: "Mətn", chars: "{n} simvol", more: "… (davamı var)", more_items: "… və daha {n}",
         create: "yeni fayl", overwrite: "üzərinə yazılır — köhnə məzmun silinir", append: "sonuna əlavə",
@@ -145,6 +159,20 @@ const L = {
         t_click: "{bot} ekranda tıklamak istiyor", s_click: "Fare gösterilen noktaya gidip tıklayacak.",
         t_type: "{bot} metin yazmak istiyor", s_type: "Metin şu an açık olan pencereye yazılacak.",
         t_key: "{bot} tuşa basmak istiyor", s_key: "Klavye kısayolu açık pencereye gönderilecek.", action: "İşlem",
+        t_screenshot_mon: "{bot} ekranınıza bakmak istiyor", s_screenshot_mon: "Gösterilen monitörün görüntüsü bota gönderilecek — ekranda kişisel bilgi varsa önce kapatın.",
+        t_scroll: "{bot} sayfayı kaydırmak istiyor", s_scroll: "Fare tekerleği gösterilen noktada dönecek.",
+        t_drag: "{bot} bir şeyi sürüklemek istiyor", s_drag: "Farenin sol tuşu basılı tutularak bir noktadan diğerine götürülecek.",
+        t_hover: "{bot} fareyi bir yere getirmek istiyor", s_hover: "Fare gösterilen noktaya gelecek (tıklamadan) — menü açılabilir.",
+        t_windows: "{bot} açık pencerelerin listesine bakmak istiyor", s_windows: "Pencere başlıkları ve program adları bota gönderilecek.",
+        t_focus_window: "{bot} bir pencereyi öne getirmek istiyor", s_focus_window: "Seçilen pencere açılıp ön plana geçecek.",
+        t_browser_open: "{bot} Dost tarayıcısında site açmak istiyor", s_browser_open: "Site ayrı «Dost tarayıcısı» penceresinde açılacak (ana tarayıcınıza dokunmaz).",
+        t_browser_read: "{bot} tarayıcıdaki sayfayı okumak istiyor", s_browser_read: "Açık sayfanın metni bota gönderilecek (şifre alanları asla okunmaz).",
+        t_browser_click: "{bot} tarayıcıda tıklamak istiyor", s_browser_click: "Sayfadaki gösterilen öğeye tıklanacak.",
+        t_browser_type: "{bot} tarayıcıda yazmak istiyor", s_browser_type: "Metin sayfadaki alana yazılacak. Bot şifre alanına yazamaz.",
+        t_browser_back: "{bot} tarayıcıda geri gitmek istiyor", s_browser_back: "Önceki sayfaya dönülecek.",
+        t_browser_screenshot: "{bot} tarayıcıdaki sayfaya bakmak istiyor", s_browser_screenshot: "Dost tarayıcısının görüntüsü bota gönderilecek.",
+        danger_input: "Dikkat: bu, program veya komut çalıştırabilir (Win tuşu, terminal, Görev Yöneticisi, Explorer). Ne yaptığını anlamıyorsanız «Reddet»e basın.",
+        site: "Site",
         allow15: "İzin ver ve 15 dakika sorma",
         file: "Dosya", target: "Hedef", items: "Öğeler", content: "Metin", chars: "{n} karakter", more: "… (devamı var)", more_items: "… ve {n} tane daha",
         create: "yeni dosya", overwrite: "üzerine yazılır — eski içerik silinir", append: "sonuna ekleme",
@@ -172,6 +200,20 @@ const L = {
         t_click: "{bot} хочет кликнуть на экране", s_click: "Курсор переместится в указанную точку и нажмёт.",
         t_type: "{bot} хочет напечатать текст", s_type: "Текст будет введён в открытое сейчас окно.",
         t_key: "{bot} хочет нажать клавиши", s_key: "Сочетание клавиш будет отправлено в открытое окно.", action: "Действие",
+        t_screenshot_mon: "{bot} хочет посмотреть на ваш экран", s_screenshot_mon: "Снимок указанного монитора будет отправлен боту — закройте личное, если оно на экране.",
+        t_scroll: "{bot} хочет прокрутить страницу", s_scroll: "Колесо мыши прокрутится в указанной точке.",
+        t_drag: "{bot} хочет что-то перетащить", s_drag: "Левая кнопка мыши будет зажата и перемещена из одной точки в другую.",
+        t_hover: "{bot} хочет навести курсор", s_hover: "Курсор переместится в точку (без нажатия) — может открыться меню.",
+        t_windows: "{bot} хочет посмотреть список открытых окон", s_windows: "Заголовки окон и названия программ будут отправлены боту.",
+        t_focus_window: "{bot} хочет вывести окно на передний план", s_focus_window: "Выбранное окно развернётся и станет активным.",
+        t_browser_open: "{bot} хочет открыть сайт в браузере Dost", s_browser_open: "Сайт откроется в отдельном окне «Браузер Dost» (ваш основной браузер не затрагивается).",
+        t_browser_read: "{bot} хочет прочитать страницу в браузере", s_browser_read: "Текст открытой страницы будет отправлен боту (поля паролей никогда не читаются).",
+        t_browser_click: "{bot} хочет кликнуть в браузере", s_browser_click: "Будет нажат указанный элемент страницы.",
+        t_browser_type: "{bot} хочет ввести текст в браузере", s_browser_type: "Текст будет введён в поле на странице. В поле пароля бот писать не может.",
+        t_browser_back: "{bot} хочет вернуться назад в браузере", s_browser_back: "Браузер вернётся на предыдущую страницу.",
+        t_browser_screenshot: "{bot} хочет посмотреть страницу в браузере", s_browser_screenshot: "Снимок браузера Dost будет отправлен боту.",
+        danger_input: "Внимание: это может запустить программу или команду (клавиша Win, терминал, Диспетчер задач, Проводник). Если не понимаете, что происходит, нажмите «Отклонить».",
+        site: "Сайт",
         allow15: "Разрешить и не спрашивать 15 минут",
         file: "Файл", target: "Куда", items: "Элементы", content: "Текст", chars: "{n} симв.", more: "… (продолжение)", more_items: "… и ещё {n}",
         create: "новый файл", overwrite: "перезапись — старое содержимое удалится", append: "дописать в конец",
@@ -199,6 +241,20 @@ const L = {
         t_click: "{bot} wants to click on the screen", s_click: "The mouse will move to the point shown and click.",
         t_type: "{bot} wants to type text", s_type: "The text will be typed into the window that is open now.",
         t_key: "{bot} wants to press keys", s_key: "The keyboard shortcut will be sent to the open window.", action: "Action",
+        t_screenshot_mon: "{bot} wants to look at your screen", s_screenshot_mon: "A picture of the monitor shown will be sent to the bot — close anything private first.",
+        t_scroll: "{bot} wants to scroll", s_scroll: "The mouse wheel will turn at the point shown.",
+        t_drag: "{bot} wants to drag something", s_drag: "The left mouse button will be held and moved from one point to another.",
+        t_hover: "{bot} wants to move the mouse", s_hover: "The mouse will move to the point shown (no click) — a menu may open.",
+        t_windows: "{bot} wants to see your open windows", s_windows: "Window titles and app names will be sent to the bot.",
+        t_focus_window: "{bot} wants to bring a window to the front", s_focus_window: "The chosen window will be restored and brought forward.",
+        t_browser_open: "{bot} wants to open a site in Dost browser", s_browser_open: "The site opens in a separate “Dost browser” window (your main browser isn’t touched).",
+        t_browser_read: "{bot} wants to read the page in the browser", s_browser_read: "The text of the open page will be sent to the bot (password fields are never read).",
+        t_browser_click: "{bot} wants to click in the browser", s_browser_click: "The element shown on the page will be clicked.",
+        t_browser_type: "{bot} wants to type in the browser", s_browser_type: "The text will be typed into a field on the page. The bot can’t type into password fields.",
+        t_browser_back: "{bot} wants to go back in the browser", s_browser_back: "The browser will return to the previous page.",
+        t_browser_screenshot: "{bot} wants to look at the browser page", s_browser_screenshot: "A picture of Dost browser will be sent to the bot.",
+        danger_input: "Warning: this can start a program or command (Win key, terminal, Task Manager, Explorer). If you don’t understand what it does, click “Deny”.",
+        site: "Site",
         allow15: "Allow and don’t ask for 15 minutes",
         file: "File", target: "Target", items: "Items", content: "Text", chars: "{n} characters", more: "… (continues)", more_items: "… and {n} more",
         create: "new file", overwrite: "overwrite — old content will be lost", append: "append to end",
@@ -226,6 +282,20 @@ const L = {
         t_click: "{bot} 想要在屏幕上点击", s_click: "鼠标将移动到所示位置并点击。",
         t_type: "{bot} 想要输入文本", s_type: "文本将输入到当前打开的窗口。",
         t_key: "{bot} 想要按键", s_key: "键盘快捷键将发送到当前窗口。", action: "操作",
+        t_screenshot_mon: "{bot} 想要查看您的屏幕", s_screenshot_mon: "所示显示器的截图将发送给机器人 — 如屏幕上有私人内容，请先关闭。",
+        t_scroll: "{bot} 想要滚动页面", s_scroll: "鼠标滚轮将在所示位置滚动。",
+        t_drag: "{bot} 想要拖动内容", s_drag: "将按住鼠标左键从一个位置移动到另一个位置。",
+        t_hover: "{bot} 想要移动鼠标", s_hover: "鼠标将移动到所示位置（不点击）— 可能会打开菜单。",
+        t_windows: "{bot} 想要查看已打开的窗口", s_windows: "窗口标题和程序名称将发送给机器人。",
+        t_focus_window: "{bot} 想要将窗口置于前台", s_focus_window: "所选窗口将被还原并置于前台。",
+        t_browser_open: "{bot} 想要在 Dost 浏览器中打开网站", s_browser_open: "网站将在单独的“Dost 浏览器”窗口中打开（不影响您的主浏览器）。",
+        t_browser_read: "{bot} 想要读取浏览器中的页面", s_browser_read: "已打开页面的文字将发送给机器人（从不读取密码字段）。",
+        t_browser_click: "{bot} 想要在浏览器中点击", s_browser_click: "将点击页面上所示的元素。",
+        t_browser_type: "{bot} 想要在浏览器中输入", s_browser_type: "文字将输入到页面的字段中。机器人无法在密码字段中输入。",
+        t_browser_back: "{bot} 想要在浏览器中返回", s_browser_back: "浏览器将返回上一页。",
+        t_browser_screenshot: "{bot} 想要查看浏览器页面", s_browser_screenshot: "Dost 浏览器的截图将发送给机器人。",
+        danger_input: "注意：这可能会启动程序或命令（Win 键、终端、任务管理器、资源管理器）。如果您不理解它的作用，请点击“拒绝”。",
+        site: "网站",
         allow15: "允许，并在 15 分钟内不再询问",
         file: "文件", target: "目标", items: "项目", content: "文本", chars: "{n} 个字符", more: "…（未完）", more_items: "… 还有 {n} 个",
         create: "新文件", overwrite: "覆盖 — 旧内容将丢失", append: "追加到末尾",
@@ -261,25 +331,32 @@ document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") decide(f
   let r;
   try { r = await inv("approval_get"); } catch (e) { return; }
   const isUrl = r.op === "open" && /^https?:\/\//.test(r.path || "");
-  const key = r.danger && r.op === "open" ? "open_danger" : (isUrl ? "open_url" : r.op);
+  // "screenshot" + full_path ("#1") = konkret monitor (v0.6.0 ScreenshotOf)
+  const key = r.danger && r.op === "open" ? "open_danger" : (isUrl ? "open_url"
+    : (r.op === "screenshot" && r.full_path ? "screenshot_mon" : r.op));
   const vars = { bot: r.bot_name, n: r.count || 1 };
   $("h").textContent = fmt(T["t_" + key] || r.op, vars);
   $("sub").textContent = fmt(T["s_" + key] || "", vars);
   const icons = { read: "📄", write: "✎", move: "↪", copy: "⧉", delete: "🗑", mkdir: "📁", open: "↗",
                   zip: "🗜", unzip: "🗜", clipboard_get: "📋", clipboard_set: "📋", trash_restore: "♻",
-                  shell: "⌨", screenshot: "🖥", click: "🖱", type: "⌨", key: "⌨" };
+                  shell: "⌨", screenshot: "🖥", click: "🖱", type: "⌨", key: "⌨",
+                  scroll: "↕", drag: "✥", hover: "🖱", windows: "🗔", focus_window: "🗔",
+                  browser_open: "🌐", browser_read: "🌐", browser_click: "🌐", browser_type: "🌐",
+                  browser_back: "←", browser_screenshot: "🌐" };
   $("ico").textContent = icons[r.op] || "•";
   // Terminalın öz xəbərdarlığı var: o, proqram faylı deyil, istənilən əmrdir.
   // Terminal və proqram işə salmaq müvəqqəti rejimə düşmür — düymə yalnız adi əməliyyatda
   if (!r.danger) $("allow15").classList.remove("hidden");
-  if (r.danger) { $("ico").classList.add("d"); $("danger").textContent = r.op === "shell" ? T.danger_shell : T.danger; $("danger").classList.remove("hidden"); }
-  else if (["write", "move", "delete", "unzip", "click", "type", "key"].includes(r.op)) $("ico").classList.add("w");
+  if (r.danger) { $("ico").classList.add("d"); $("danger").textContent = r.op === "shell" ? T.danger_shell
+    : ["key", "type", "click", "drag"].includes(r.op) ? T.danger_input : T.danger; $("danger").classList.remove("hidden"); }
+  else if (["write", "move", "delete", "unzip", "click", "type", "key", "drag", "browser_type", "browser_click"].includes(r.op)) $("ico").classList.add("w");
 
   // Tək yol (fayl/hədəf) — çoxlu elementdə siyahı göstərilir.
   const multi = (r.items || []).length > 0 && !(r.op === "unzip");
   if (r.path || r.full_path) {
     $("t_file").textContent = (r.op === "zip" || r.op === "unzip") ? T.target
-      : r.op === "shell" ? T.folder : (r.op === "click" || r.op === "key") ? T.action : T.file;
+      : r.op === "shell" ? T.folder : r.op === "browser_open" ? T.site
+      : ["click", "key", "scroll", "drag", "hover", "focus_window", "screenshot", "browser_click", "browser_type"].includes(r.op) ? T.action : T.file;
     $("path").textContent = r.op === "zip" ? "" : (r.path || "");
     $("full").textContent = r.full_path || "";
   }

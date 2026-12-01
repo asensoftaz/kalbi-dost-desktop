@@ -2659,7 +2659,7 @@ dependencies = [
 
 [[package]]
 name = "kalbi-dost"
-version = "0.5.2"
+version = "0.6.0"
 dependencies = [
  "arboard",
  "calamine",
@@ -2686,6 +2686,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "trash",
+ "tungstenite",
  "unicode-normalization",
  "windows-sys 0.61.2",
  "xcap",

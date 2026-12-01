@@ -433,9 +433,7 @@ pub(super) fn to_physical(x: f64, y: f64, img: (u32, u32), screen: (u32, u32)) -
 
 /// RGBA ekran görüntüsü → kiçildilmiş JPEG data URL.
 pub(super) fn encode_shot(rgba: image::RgbaImage, target: (u32, u32)) -> Result<String, OpError> {
-    let small = image::DynamicImage::ImageRgba8(rgba)
-        .resize_exact(target.0, target.1, image::imageops::FilterType::Triangle)
-        .to_rgb8();
+    let small = image::DynamicImage::ImageRgba8(rgba).resize_exact(target.0, target.1, image::imageops::FilterType::Triangle).to_rgb8();
     let mut q = SHOT_QUALITY;
     loop {
         let mut buf = Vec::new();
@@ -578,6 +576,85 @@ fn key_name(p: &str) -> Result<KeyName, OpError> {
 }
 
 // =====================================================================
+// Təhlükəsizlik: klaviatura/siçan ilə terminal təsdiqindən yan keçməmək (v0.6.0)
+// =====================================================================
+//
+// NİYƏ: "Soruşmadan işlə" rejimində ekran əməliyyatları təsdiqsizdir. Terminal isə
+// HƏMİŞƏ soruşulur. Amma model aldansa (məs. sənəddəki gizli əmr), terminalı
+// klaviatura ilə də aça bilərdi: Win+R → "powershell …" → Enter. Təhlükəsizlik
+// yoxlaması (29.11) bu yolu göstərdi. İndi:
+//   1) Win düyməli hər qısayol, Ctrl+Shift+Esc, Ctrl+Esc, Ctrl+Alt+Del — həmişə soruşulur;
+//   2) fokus "əmr səthində"dirsə (Başlat/axtarış, Run pəncərəsi, terminal, Explorer,
+//      Tapşırıq meneceri, reyestr) — yazı və düymə həmişə soruşulur;
+//   3) klik/sürükləmə həmin səthlərin üzərinə düşürsə — həmişə soruşulur
+//      (taskbar-dakı proqram ikonu, masaüstündəki .exe-yə iki klik).
+
+/// Qısayol özü proqram/əmr işə sala bilərmi.
+pub(super) fn key_combo_is_dangerous(keys: &[KeyName]) -> bool {
+    let has = |k: KeyName| keys.contains(&k);
+    has(KeyName::Win)
+        || (has(KeyName::Ctrl) && has(KeyName::Shift) && has(KeyName::Esc))
+        || (has(KeyName::Ctrl) && has(KeyName::Esc))
+        || (has(KeyName::Ctrl) && has(KeyName::Alt) && has(KeyName::Delete))
+}
+
+/// Proses (exe adı) əmr işə sala bilən səthdirmi. `class` — pəncərə sinfi (gələcək üçün;
+/// hazırda proses adı kifayətdir: Run pəncərəsi də explorer.exe-yə məxsusdur).
+pub(super) fn is_command_surface(exe: &str, _class: &str) -> bool {
+    let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "cmd.exe"
+            | "powershell.exe"
+            | "pwsh.exe"
+            | "powershell_ise.exe"
+            | "windowsterminal.exe"
+            | "wt.exe"
+            | "openconsole.exe"
+            | "conhost.exe"
+            | "wsl.exe"
+            | "bash.exe"
+            | "mintty.exe"
+            | "explorer.exe"
+            | "searchhost.exe"
+            | "searchapp.exe"
+            | "searchui.exe"
+            | "startmenuexperiencehost.exe"
+            | "shellexperiencehost.exe"
+            | "taskmgr.exe"
+            | "regedit.exe"
+            | "mmc.exe"
+    )
+}
+
+/// Ekran əməliyyatı "Soruşmadan işlə" rejimində də təsdiq istəməlidirmi.
+/// `point` — klik/sürükləmə nöqtəsi (şəkil koordinatı), yazı/düymə üçün `None` (fokus yoxlanır).
+pub(super) fn input_needs_approval(keys: Option<&[KeyName]>, point: Option<(f64, f64)>) -> bool {
+    if let Some(k) = keys {
+        if key_combo_is_dangerous(k) {
+            return true;
+        }
+    }
+    #[cfg(windows)]
+    {
+        let surface = match point {
+            Some((x, y)) => native::surface_at(x, y),
+            None => native::foreground_surface(),
+        };
+        // Səthi müəyyən edə bilmədiksə — ehtiyatla soruşuruq
+        return surface.unwrap_or(true);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = point;
+        false
+    }
+}
+
+/// Scroll addımı (təkər "çıqqıltısı"): bir çağırışda ±30-dan çox olmasın.
+pub(super) const SCROLL_MAX: i32 = 30;
+
+// =====================================================================
 // Ekran əməliyyatları (Windows)
 // =====================================================================
 
@@ -613,8 +690,20 @@ mod native {
     }
 
     pub(super) fn screenshot() -> Result<Value, OpError> {
-        let (m, count) = primary()?;
-        let (_, _, w, h) = dims(&m)?;
+        screenshot_monitor(None)
+    }
+
+    /// İstənilən monitorun görüntüsü (v0.6.0). NİYƏ klik yenə yalnız əsas monitorda:
+    /// enigo mütləq koordinatı əsas ekrana görə hesablayır — ikinci monitorda klik yeri
+    /// sınaqdan keçməyib, səhv yerə basmaq riskli olardı. İkinci ekranı GÖRMƏK isə təhlükəsizdir;
+    /// lazım olan pəncərəni focus_window ilə əsas ekranda önə gətirmək olar.
+    pub(super) fn screenshot_monitor(index: Option<usize>) -> Result<Value, OpError> {
+        let all = Monitor::all().map_err(screen_err)?;
+        let count = all.len();
+        let prim = all.iter().position(|m| m.is_primary().unwrap_or(false)).unwrap_or(0);
+        let idx = index.unwrap_or(prim);
+        let m = all.get(idx).ok_or_else(|| OpError::Other("bad_monitor".into()))?;
+        let (_, _, w, h) = dims(m)?;
         let img = m.capture_image().map_err(screen_err)?;
         let target = shot_size(w, h);
         let url = encode_shot(img, target)?;
@@ -625,7 +714,89 @@ mod native {
             "screen_width": w,
             "screen_height": h,
             "monitors": count,
+            "monitor": idx,
+            "primary": idx == prim,
         }))
+    }
+
+    /// Şəkil koordinatı → əsas monitorda mütləq fiziki nöqtə.
+    fn abs_point(x: f64, y: f64) -> Result<(i32, i32), OpError> {
+        let (m, _) = primary()?;
+        let (mx, my, w, h) = dims(&m)?;
+        let (px, py) = to_physical(x, y, shot_size(w, h), (w, h)).ok_or_else(|| OpError::Other("bad_coordinates".into()))?;
+        Ok((mx + px, my + py))
+    }
+
+    pub(super) fn scroll(x: f64, y: f64, dy: i32, dx: i32) -> Result<Value, OpError> {
+        let (ax, ay) = abs_point(x, y)?;
+        let mut e = enigo()?;
+        e.move_mouse(ax, ay, Coordinate::Abs).map_err(screen_err)?;
+        std::thread::sleep(Duration::from_millis(60));
+        if dy != 0 {
+            e.scroll(dy.clamp(-SCROLL_MAX, SCROLL_MAX), enigo::Axis::Vertical).map_err(screen_err)?;
+        }
+        if dx != 0 {
+            e.scroll(dx.clamp(-SCROLL_MAX, SCROLL_MAX), enigo::Axis::Horizontal).map_err(screen_err)?;
+        }
+        Ok(json!({ "scrolled": [dx, dy], "at": [x.floor(), y.floor()] }))
+    }
+
+    /// Sürükləmə: başlanğıcda bas → addım-addım apar → sonda burax. NİYƏ addımlarla:
+    /// bir sıçrayışla aparanda bir çox proqram (fayl siyahısı, sürgü) sürükləməni tanımır.
+    pub(super) fn drag(x1: f64, y1: f64, x2: f64, y2: f64) -> Result<Value, OpError> {
+        let (ax, ay) = abs_point(x1, y1)?;
+        let (bx, by) = abs_point(x2, y2)?;
+        let mut e = enigo()?;
+        e.move_mouse(ax, ay, Coordinate::Abs).map_err(screen_err)?;
+        std::thread::sleep(Duration::from_millis(80));
+        e.button(Button::Left, Direction::Press).map_err(screen_err)?;
+        let steps = 12;
+        let mut r = Ok(());
+        for i in 1..=steps {
+            let t = i as f64 / steps as f64;
+            let cx = ax + ((bx - ax) as f64 * t).round() as i32;
+            let cy = ay + ((by - ay) as f64 * t).round() as i32;
+            std::thread::sleep(Duration::from_millis(25));
+            if let Err(err) = e.move_mouse(cx, cy, Coordinate::Abs) {
+                r = Err(err);
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(60));
+        // Xəta olsa da düymə buraxılsın — yoxsa siçan "basılı" ilişib qalar
+        let _ = e.button(Button::Left, Direction::Release);
+        r.map_err(screen_err)?;
+        Ok(json!({ "dragged": [[x1.floor(), y1.floor()], [x2.floor(), y2.floor()]] }))
+    }
+
+    pub(super) fn hover(x: f64, y: f64) -> Result<Value, OpError> {
+        let (ax, ay) = abs_point(x, y)?;
+        let mut e = enigo()?;
+        e.move_mouse(ax, ay, Coordinate::Abs).map_err(screen_err)?;
+        Ok(json!({ "hover": [x.floor(), y.floor()] }))
+    }
+
+    /// Açıq pəncərələr (başlıq, proqram, vəziyyət). Ən çox 40.
+    pub(super) fn windows() -> Result<Value, OpError> {
+        let list = xcap::Window::all().map_err(screen_err)?;
+        let mut out = Vec::new();
+        for w in list {
+            let title = w.title().unwrap_or_default();
+            if title.trim().is_empty() {
+                continue;
+            }
+            out.push(json!({
+                "id": w.id().unwrap_or(0),
+                "title": truncate_chars(&title, 120),
+                "app": truncate_chars(&w.app_name().unwrap_or_default(), 60),
+                "minimized": w.is_minimized().unwrap_or(false),
+                "focused": w.is_focused().unwrap_or(false),
+            }));
+            if out.len() >= 40 {
+                break;
+            }
+        }
+        Ok(json!({ "windows": out }))
     }
 
     fn enigo() -> Result<Enigo, OpError> {
@@ -746,19 +917,133 @@ mod native {
         }
     }
 
+    /// Pəncərəni önə gətirir (lazım olsa kiçildilmişdən bərpa edir).
+    /// NİYƏ Alt basırıq: Windows başqa prosesin SetForegroundWindow çağırışını adətən rədd edir
+    /// ("fokus oğurluğu" qorunması); son giriş hadisəsi bizdən gələndə icazə verir.
+    #[cfg(windows)]
+    pub(super) fn focus_window(id: u32) -> Result<Value, OpError> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{BringWindowToTop, IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
+        let exists = xcap::Window::all().map_err(screen_err)?.into_iter().any(|w| w.id().ok() == Some(id));
+        if !exists || id == 0 {
+            return Err(OpError::NotFound);
+        }
+        let hwnd = id as usize as windows_sys::Win32::Foundation::HWND;
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                ShowWindow(hwnd, SW_RESTORE);
+            }
+        }
+        let mut e = enigo()?;
+        let _ = e.key(Key::Alt, Direction::Click);
+        drop(e);
+        let ok = unsafe { SetForegroundWindow(hwnd) != 0 };
+        unsafe {
+            BringWindowToTop(hwnd);
+        }
+        Ok(json!({ "focused": id, "ok": ok }))
+    }
+
+    #[cfg(not(windows))]
+    pub(super) fn focus_window(_id: u32) -> Result<Value, OpError> {
+        Err(OpError::Unsupported)
+    }
+
+    /// Pəncərənin prosesinin exe yolu və sinfi.
+    #[cfg(windows)]
+    fn hwnd_surface(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<bool> {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetWindowThreadProcessId};
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut pid: u32 = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) };
+        if pid == 0 {
+            return None;
+        }
+        let mut cls = [0u16; 128];
+        let n = unsafe { GetClassNameW(hwnd, cls.as_mut_ptr(), cls.len() as i32) };
+        let class = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
+        let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if h.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let ok = unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) };
+        unsafe { CloseHandle(h) };
+        if ok == 0 {
+            return None;
+        }
+        let exe = String::from_utf16_lossy(&buf[..len as usize]);
+        Some(is_command_surface(&exe, &class))
+    }
+
+    #[cfg(windows)]
+    pub(super) fn foreground_surface() -> Option<bool> {
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+        hwnd_surface(unsafe { GetForegroundWindow() })
+    }
+
+    /// Klik nöqtəsinin altındakı pəncərə (kök pəncərə) əmr səthidirmi.
+    #[cfg(windows)]
+    pub(super) fn surface_at(x: f64, y: f64) -> Option<bool> {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, WindowFromPoint, GA_ROOT};
+        let (ax, ay) = abs_point(x, y).ok()?;
+        let hwnd = unsafe { WindowFromPoint(POINT { x: ax, y: ay }) };
+        if hwnd.is_null() {
+            return None;
+        }
+        let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+        hwnd_surface(if root.is_null() { hwnd } else { root })
+    }
+
     /// Windows-da hərf/rəqəm virtual düymə kodu ilə basılır: Key::Unicode
     /// Ctrl ilə birləşmir (Ctrl+C mətn kimi "c" yazardı). Klaviatura düzülüşündən
     /// (AZ/TR/RU) asılı deyil — VK_C həmişə "C" yerindəki düymədir.
     #[cfg(windows)]
     fn char_key(c: char) -> Key {
         match c.to_ascii_lowercase() {
-            'a' => Key::A, 'b' => Key::B, 'c' => Key::C, 'd' => Key::D, 'e' => Key::E, 'f' => Key::F,
-            'g' => Key::G, 'h' => Key::H, 'i' => Key::I, 'j' => Key::J, 'k' => Key::K, 'l' => Key::L,
-            'm' => Key::M, 'n' => Key::N, 'o' => Key::O, 'p' => Key::P, 'q' => Key::Q, 'r' => Key::R,
-            's' => Key::S, 't' => Key::T, 'u' => Key::U, 'v' => Key::V, 'w' => Key::W, 'x' => Key::X,
-            'y' => Key::Y, 'z' => Key::Z,
-            '0' => Key::Num0, '1' => Key::Num1, '2' => Key::Num2, '3' => Key::Num3, '4' => Key::Num4,
-            '5' => Key::Num5, '6' => Key::Num6, '7' => Key::Num7, '8' => Key::Num8, '9' => Key::Num9,
+            'a' => Key::A,
+            'b' => Key::B,
+            'c' => Key::C,
+            'd' => Key::D,
+            'e' => Key::E,
+            'f' => Key::F,
+            'g' => Key::G,
+            'h' => Key::H,
+            'i' => Key::I,
+            'j' => Key::J,
+            'k' => Key::K,
+            'l' => Key::L,
+            'm' => Key::M,
+            'n' => Key::N,
+            'o' => Key::O,
+            'p' => Key::P,
+            'q' => Key::Q,
+            'r' => Key::R,
+            's' => Key::S,
+            't' => Key::T,
+            'u' => Key::U,
+            'v' => Key::V,
+            'w' => Key::W,
+            'x' => Key::X,
+            'y' => Key::Y,
+            'z' => Key::Z,
+            '0' => Key::Num0,
+            '1' => Key::Num1,
+            '2' => Key::Num2,
+            '3' => Key::Num3,
+            '4' => Key::Num4,
+            '5' => Key::Num5,
+            '6' => Key::Num6,
+            '7' => Key::Num7,
+            '8' => Key::Num8,
+            '9' => Key::Num9,
             other => Key::Unicode(other),
         }
     }
@@ -835,6 +1120,77 @@ pub(super) fn op_key(keys: &[KeyName], repeat: u32) -> Result<Value, OpError> {
     }
 }
 
+pub(super) fn op_screenshot_monitor(index: Option<usize>) -> Result<Value, OpError> {
+    #[cfg(any(windows, kdost_screen))]
+    {
+        native::screenshot_monitor(index)
+    }
+    #[cfg(not(any(windows, kdost_screen)))]
+    {
+        let _ = index;
+        Err(OpError::Unsupported)
+    }
+}
+
+pub(super) fn op_scroll(x: f64, y: f64, dy: i32, dx: i32) -> Result<Value, OpError> {
+    #[cfg(any(windows, kdost_screen))]
+    {
+        native::scroll(x, y, dy, dx).map(with_after_shot)
+    }
+    #[cfg(not(any(windows, kdost_screen)))]
+    {
+        let _ = (x, y, dy, dx);
+        Err(OpError::Unsupported)
+    }
+}
+
+pub(super) fn op_drag(x1: f64, y1: f64, x2: f64, y2: f64) -> Result<Value, OpError> {
+    #[cfg(any(windows, kdost_screen))]
+    {
+        native::drag(x1, y1, x2, y2).map(with_after_shot)
+    }
+    #[cfg(not(any(windows, kdost_screen)))]
+    {
+        let _ = (x1, y1, x2, y2);
+        Err(OpError::Unsupported)
+    }
+}
+
+pub(super) fn op_hover(x: f64, y: f64) -> Result<Value, OpError> {
+    #[cfg(any(windows, kdost_screen))]
+    {
+        native::hover(x, y).map(with_after_shot)
+    }
+    #[cfg(not(any(windows, kdost_screen)))]
+    {
+        let _ = (x, y);
+        Err(OpError::Unsupported)
+    }
+}
+
+pub(super) fn op_windows() -> Result<Value, OpError> {
+    #[cfg(any(windows, kdost_screen))]
+    {
+        native::windows()
+    }
+    #[cfg(not(any(windows, kdost_screen)))]
+    {
+        Err(OpError::Unsupported)
+    }
+}
+
+pub(super) fn op_focus_window(id: u32) -> Result<Value, OpError> {
+    #[cfg(any(windows, kdost_screen))]
+    {
+        native::focus_window(id).map(with_after_shot)
+    }
+    #[cfg(not(any(windows, kdost_screen)))]
+    {
+        let _ = id;
+        Err(OpError::Unsupported)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -896,6 +1252,23 @@ mod tests {
     }
 
     #[test]
+    fn dangerous_input() {
+        let d = |k: &str| key_combo_is_dangerous(&parse_keys(k).unwrap());
+        assert!(d("win+r") && d("win") && d("win+x") && d("ctrl+shift+esc") && d("ctrl+esc") && d("ctrl+alt+del"));
+        assert!(!d("ctrl+c") && !d("enter") && !d("alt+tab") && !d("ctrl+n") && !d("alt+f4") && !d("ctrl+s"));
+        assert!(is_command_surface(r"C:\Windows\System32\cmd.exe", ""));
+        assert!(is_command_surface(r"C:\Windows\explorer.exe", "#32770"));
+        assert!(is_command_surface(r"C:\Program Files\WindowsApps\Microsoft.WindowsTerminal\WindowsTerminal.exe", ""));
+        assert!(is_command_surface("SearchHost.exe", ""));
+        assert!(!is_command_surface(r"C:\Windows\notepad.exe", "Notepad"));
+        assert!(!is_command_surface(r"C:\Program Files\Google\Chrome\Application\chrome.exe", ""));
+        // Linux-da səth yoxlaması yoxdur, yalnız qısayol
+        assert!(input_needs_approval(Some(&parse_keys("win+r").unwrap()), None));
+        #[cfg(not(windows))]
+        assert!(!input_needs_approval(Some(&parse_keys("enter").unwrap()), None));
+    }
+
+    #[test]
     fn clixml_and_head_tail() {
         let x = "#< CLIXML\r\n<Objs Version=\"1.1.0.1\"><S S=\"Error\">Get-Item : tapılmadı &lt;x&gt;_x000D__x000A_</S><S S=\"Error\">ikinci_x000D__x000A_</S></Objs>";
         assert_eq!(clean_clixml(x), "Get-Item : tapılmadı <x>\nikinci");
@@ -911,7 +1284,9 @@ mod tests {
     #[cfg(kdost_screen)]
     #[test]
     fn real_screen_xvfb() {
-        let Ok(out_file) = std::env::var("KDOST_SCREEN_TEST") else { return };
+        let Ok(out_file) = std::env::var("KDOST_SCREEN_TEST") else {
+            return;
+        };
         let v = op_screenshot().unwrap();
         assert_eq!((v["width"].as_u64(), v["height"].as_u64()), (Some(1280), Some(720)));
         assert_eq!(v["screen_width"], 1920);

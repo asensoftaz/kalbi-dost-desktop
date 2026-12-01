@@ -1,6 +1,6 @@
 [package]
 name = "kalbi-dost"
-version = "0.5.2"
+version = "0.6.0"
 edition = "2021"
 
 [lib]
@@ -59,12 +59,15 @@ sysinfo = { version = "0.40", default-features = false, features = ["system", "d
 # Ekran görüntüsünü kiçildib JPEG-ə çevirmək (xcap ilə eyni 0.25 — ikinci nüsxə yox).
 # Hər sistemdə yığılır ki, sıxma kodu Linux sınaqlarında da yoxlansın.
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
+# Dost brauzeri (bridge_browser.rs): Chrome/Edge DevTools protokolu 127.0.0.1-də, sinxron websocket.
+# tokio-tungstenite artıq eyni 0.30-u çəkir — yeni nüsxə gəlmir; TLS lazım deyil (yalnız localhost).
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 
 [dev-dependencies]
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_Packaging_Appx"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_Packaging_Appx", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
 # Ekran görüntüsü (Windows Graphics Capture / GDI) və siçan-klaviatura (SendInput).
 # Yalnız Windows: Linux-da pipewire/X11 tələb edirlər, tətbiq isə Windows üçündür.
 xcap = "0.9"

@@ -47,6 +47,8 @@ use tokio_tungstenite::tungstenite::Message;
 #[path = "bridge_extra.rs"]
 mod extra;
 // Terminal (PowerShell) və ekran: görüntü, klik, yazı, qısayol (v0.4.0).
+#[path = "bridge_browser.rs"]
+mod browser;
 #[path = "bridge_control.rs"]
 mod control;
 
@@ -354,12 +356,7 @@ impl Bridge {
     }
 
     pub fn status(&self) -> Status {
-        self.inner
-            .last_status
-            .lock()
-            .unwrap()
-            .clone()
-            .unwrap_or(if self.is_paired() { Status::Connecting } else { Status::Unpaired })
+        self.inner.last_status.lock().unwrap().clone().unwrap_or(if self.is_paired() { Status::Connecting } else { Status::Unpaired })
     }
 
     pub fn folders(&self) -> Vec<Folder> {
@@ -455,11 +452,7 @@ impl Bridge {
             "p_platform": platform(),
             "p_version": self.inner.cfg.app_version,
         });
-        let v = self
-            .inner
-            .rpc("dost_device_pair_claim", body)
-            .await
-            .map_err(|e| PairError::Network(e.to_string()))?;
+        let v = self.inner.rpc("dost_device_pair_claim", body).await.map_err(|e| PairError::Network(e.to_string()))?;
         if v.get("ok").and_then(Value::as_bool) != Some(true) {
             let code = v.get("error").and_then(Value::as_str).unwrap_or("unknown").to_string();
             return Err(PairError::Code(code));
@@ -469,11 +462,7 @@ impl Bridge {
         let (Some(token), Some(topic)) = (token, topic) else {
             return Err(PairError::Code("bad_response".into()));
         };
-        let name = v
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or(device_name)
-            .to_string();
+        let name = v.get("name").and_then(Value::as_str).unwrap_or(device_name).to_string();
         let device_id = v.get("device_id").and_then(Value::as_str).map(str::to_string);
         self.inner
             .update_saved(|s| {
@@ -524,11 +513,7 @@ impl Bridge {
 
             inner.set_status(Status::Connecting);
             let live = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let rt = if inner.cfg.realtime {
-                Some(tokio::spawn(realtime_loop(inner.clone(), topic.clone(), live.clone())))
-            } else {
-                None
-            };
+            let rt = if inner.cfg.realtime { Some(tokio::spawn(realtime_loop(inner.clone(), topic.clone(), live.clone()))) } else { None };
 
             let outcome = session_loop(&inner, &token, &live).await;
 
@@ -558,11 +543,7 @@ enum SessionEnd {
 }
 
 /// Bir token ilə iş dövrü: heartbeat + sorğu (siqnal və ya taymer ilə).
-async fn session_loop(
-    inner: &Arc<Inner>,
-    token: &str,
-    live: &Arc<std::sync::atomic::AtomicBool>,
-) -> SessionEnd {
+async fn session_loop(inner: &Arc<Inner>, token: &str, live: &Arc<std::sync::atomic::AtomicBool>) -> SessionEnd {
     let mut next_beat = tokio::time::Instant::now();
     let mut next_poll = tokio::time::Instant::now();
     let mut fail_streak: u32 = 0;
@@ -573,11 +554,15 @@ async fn session_loop(
 
         let now = tokio::time::Instant::now();
         if now >= next_beat {
-            match inner.rpc("dost_device_heartbeat", json!({
-                "p_token": token,
-                "p_version": inner.cfg.app_version,
-            }))
-            .await
+            match inner
+                .rpc(
+                    "dost_device_heartbeat",
+                    json!({
+                        "p_token": token,
+                        "p_version": inner.cfg.app_version,
+                    }),
+                )
+                .await
             {
                 Ok(v) if v.get("ok").and_then(Value::as_bool) == Some(true) => {
                     fail_streak = 0;
@@ -592,10 +577,7 @@ async fn session_loop(
                         let n = name.clone();
                         let _ = inner.update_saved(|s| s.name = Some(n));
                     }
-                    inner.set_status(Status::Online {
-                        name,
-                        live: live.load(Ordering::Relaxed),
-                    });
+                    inner.set_status(Status::Online { name, live: live.load(Ordering::Relaxed) });
                     next_beat = now + inner.cfg.heartbeat_every;
                 }
                 Ok(v) if v.get("error").and_then(Value::as_str) == Some("revoked") => {
@@ -737,29 +719,75 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
     };
 
     let trust = inner.trust_active();
+    // "Soruşmadan işlə" rejimində ekran əməliyyatının HARAYA düşdüyü yoxlanır:
+    // terminal, Run, Explorer ünvan sətri, Tapşırıq meneceri — oraya yazı/klik əmr işə salmaq
+    // deməkdir, yəni terminalın özü kimi soruşulmalıdır. Yoxlama yalnız trust-da lazımdır
+    // (adi rejimdə onsuz da soruşulur) və Win32 sorğusu olduğu üçün bloklayıcı axında gedir.
+    let surface_risk = if trust {
+        let op3 = op.clone();
+        tokio::task::spawn_blocking(move || match &op3 {
+            Op::TypeText { .. } => control::input_needs_approval(None, None),
+            Op::Key { keys, .. } => control::input_needs_approval(Some(keys), None),
+            Op::Click { x, y, .. } | Op::Drag { x, y, .. } => control::input_needs_approval(None, Some((*x, *y))),
+            _ => false,
+        })
+        .await
+        .unwrap_or(true)
+    } else {
+        false
+    };
     // Proqram işə salmaq ən riskli addımdır — rejimdən asılı olmayaraq soruşulur.
-    let always = op.is_dangerous();
+    let always = op.is_dangerous() || surface_risk;
     let needs_approval = always
         || (!trust
             && match &op {
                 // Oxuma xarakterli: istifadəçinin ayarına görə.
-                Op::Read { .. } | Op::ClipboardGet => policy == ReadPolicy::Ask,
+                // Pəncərə adları və brauzer səhifəsinin mətni də oxuma sayılır.
+                Op::Read { .. } | Op::ClipboardGet | Op::Windows | Op::BrowserRead => policy == ReadPolicy::Ask,
                 // Yalnız adlar/ölçülər/ümumi məlumat — məzmun yox.
-                Op::List { .. } | Op::Search { .. } | Op::Stats { .. } | Op::Duplicates { .. }
-                | Op::SystemInfo | Op::TrashList | Op::Notify { .. } => false,
+                Op::List { .. }
+                | Op::Search { .. }
+                | Op::Stats { .. }
+                | Op::Duplicates { .. }
+                | Op::SystemInfo
+                | Op::TrashList
+                | Op::Notify { .. } => false,
                 // Arxa plandakı (artıq təsdiqlənmiş) əmrə baxmaq / onu dayandırmaq — yeni heç nə işə düşmür
                 Op::ShellStatus { .. } | Op::ShellStop { .. } => false,
                 // Nəyisə dəyişən hər şey. Ekran görüntüsü də: ekranda parol, yazışma ola bilər.
                 // Terminal yuxarıda (always) — "Soruşmadan işlə" onu da keçmir.
-                Op::Write { .. } | Op::Move { .. } | Op::Copy { .. } | Op::Delete { .. } | Op::Mkdir { .. }
-                | Op::Open { .. } | Op::Zip { .. } | Op::Unzip { .. } | Op::ClipboardSet { .. }
-                | Op::TrashRestore { .. } | Op::Shell { .. } | Op::Screenshot | Op::Click { .. }
-                | Op::TypeText { .. } | Op::Key { .. } => true,
+                Op::Write { .. }
+                | Op::Move { .. }
+                | Op::Copy { .. }
+                | Op::Delete { .. }
+                | Op::Mkdir { .. }
+                | Op::Open { .. }
+                | Op::Zip { .. }
+                | Op::Unzip { .. }
+                | Op::ClipboardSet { .. }
+                | Op::TrashRestore { .. }
+                | Op::Shell { .. }
+                | Op::Screenshot
+                | Op::Click { .. }
+                | Op::TypeText { .. }
+                | Op::Key { .. } => true,
+                // v0.6.0 ekran və brauzer əməliyyatları. Brauzerdə sayt məhdudiyyəti YOXDUR
+                // (istifadəçi qərarı) — amma ayrıca profildə işləyir və parol sahəsinə yazmır.
+                Op::ScreenshotOf { .. }
+                | Op::Scroll { .. }
+                | Op::Drag { .. }
+                | Op::Hover { .. }
+                | Op::FocusWindow { .. }
+                | Op::BrowserOpen { .. }
+                | Op::BrowserClick { .. }
+                | Op::BrowserType { .. }
+                | Op::BrowserBack
+                | Op::BrowserScreenshot => true,
             });
 
     if needs_approval {
         let remaining = deadline.saturating_duration_since(Instant::now());
-        let req = approval_request(&job, &op, pre, remaining);
+        let req = approval_request(&job, &op, pre, remaining, always);
         let fut = inner.host.approve(req);
         match tokio::time::timeout(remaining, fut).await {
             Ok(Decision::Allow) => {}
@@ -853,11 +881,7 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
             for p in paths {
                 inner_path(p)?;
             }
-            Ok(Precheck {
-                full_path: String::new(),
-                items: paths.iter().take(APPROVAL_ITEMS).cloned().collect(),
-                count: paths.len(),
-            })
+            Ok(Precheck { full_path: String::new(), items: paths.iter().take(APPROVAL_ITEMS).cloned().collect(), count: paths.len() })
         }
         Op::Open { target, url: true } => {
             if !(target.starts_with("https://") || target.starts_with("http://")) || target.len() > 2000 {
@@ -874,11 +898,7 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
                 inner_path(p)?;
             }
             let t = inner_path(to)?;
-            Ok(Precheck {
-                full_path: display_path(&t),
-                items: paths.iter().take(APPROVAL_ITEMS).cloned().collect(),
-                count: paths.len(),
-            })
+            Ok(Precheck { full_path: display_path(&t), items: paths.iter().take(APPROVAL_ITEMS).cloned().collect(), count: paths.len() })
         }
         Op::Unzip { path, to } => {
             inner_path(path)?;
@@ -900,9 +920,44 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
             }
             Ok(Precheck { full_path: String::new(), items: paths.iter().take(APPROVAL_ITEMS).cloned().collect(), count: paths.len() })
         }
-        Op::ClipboardGet | Op::ClipboardSet { .. } | Op::Notify { .. } | Op::SystemInfo | Op::TrashList
-        | Op::Screenshot | Op::TypeText { .. } | Op::ShellStatus { .. } | Op::ShellStop { .. } => {
-            Ok(Precheck { full_path: String::new(), items: vec![], count: 1 })
+        Op::ClipboardGet
+        | Op::ClipboardSet { .. }
+        | Op::Notify { .. }
+        | Op::SystemInfo
+        | Op::TrashList
+        | Op::Screenshot
+        | Op::TypeText { .. }
+        | Op::ShellStatus { .. }
+        | Op::ShellStop { .. }
+        | Op::Windows
+        | Op::BrowserRead
+        | Op::BrowserBack
+        | Op::BrowserScreenshot => Ok(Precheck { full_path: String::new(), items: vec![], count: 1 }),
+        // Pəncərədə nə ediləcəyi qısa göstərilir (approve.html bunu "full_path" sətrində çəkir).
+        Op::ScreenshotOf { monitor } => Ok(Precheck { full_path: format!("#{monitor}"), items: vec![], count: 1 }),
+        Op::Scroll { x, y, dy, dx } => Ok(Precheck {
+            full_path: format!(
+                "x={x:.0}, y={y:.0} · {}{}",
+                if *dy != 0 { format!("↕{dy}") } else { String::new() },
+                if *dx != 0 { format!(" ↔{dx}") } else { String::new() }
+            ),
+            items: vec![],
+            count: 1,
+        }),
+        Op::Drag { x, y, to_x, to_y } => {
+            Ok(Precheck { full_path: format!("x={x:.0}, y={y:.0}  →  x={to_x:.0}, y={to_y:.0}"), items: vec![], count: 1 })
+        }
+        Op::Hover { x, y } => Ok(Precheck { full_path: format!("x={x:.0}, y={y:.0}"), items: vec![], count: 1 }),
+        Op::FocusWindow { id } => Ok(Precheck { full_path: format!("#{id}"), items: vec![], count: 1 }),
+        Op::BrowserOpen { url } => {
+            if !browser::valid_url(url) {
+                return Err(err(OpError::Unsupported, url));
+            }
+            Ok(Precheck { full_path: url.clone(), items: vec![], count: 1 })
+        }
+        Op::BrowserClick { r } => Ok(Precheck { full_path: format!("[{r}]"), items: vec![], count: 1 }),
+        Op::BrowserType { r, submit, .. } => {
+            Ok(Precheck { full_path: format!("[{r}]{}", if *submit { " ⏎" } else { "" }), items: vec![], count: 1 })
         }
         Op::Shell { cwd, .. } => {
             let (abs, _) = control::shell_cwd(folders, cwd).map_err(|e| err(e, cwd))?;
@@ -914,11 +969,9 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
             items: vec![],
             count: 1,
         }),
-        Op::Key { text, repeat, .. } => Ok(Precheck {
-            full_path: if *repeat > 1 { format!("{text} ×{repeat}") } else { text.clone() },
-            items: vec![],
-            count: 1,
-        }),
+        Op::Key { text, repeat, .. } => {
+            Ok(Precheck { full_path: if *repeat > 1 { format!("{text} ×{repeat}") } else { text.clone() }, items: vec![], count: 1 })
+        }
         Op::Move { items, .. } | Op::Copy { items, .. } => {
             for (from, to) in items {
                 let f = inner_path(from)?;
@@ -939,20 +992,21 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
 
 const APPROVAL_ITEMS: usize = 200;
 
-fn approval_request(job: &Job, op: &Op, pre: Precheck, remaining: Duration) -> ApprovalRequest {
+/// `danger` — `is_dangerous()` VƏ ya trust rejimində riskli səth (terminal və s.): pəncərə
+/// qırmızı xəbərdarlıq göstərsin, "15 dəqiqə soruşma" düyməsi gizlənsin.
+fn approval_request(job: &Job, op: &Op, pre: Precheck, remaining: Duration, danger: bool) -> ApprovalRequest {
     let (mode, preview, chars) = match op {
-        Op::Write { content, mode, .. } => (
-            Some(mode.as_str().to_string()),
-            Some(truncate_chars(content, 600)),
-            Some(content.chars().count()),
-        ),
-        Op::ClipboardSet { text } | Op::TypeText { text } => (None, Some(truncate_chars(text, 600)), Some(text.chars().count())),
+        Op::Write { content, mode, .. } => {
+            (Some(mode.as_str().to_string()), Some(truncate_chars(content, 600)), Some(content.chars().count()))
+        }
+        Op::ClipboardSet { text } | Op::TypeText { text } | Op::BrowserType { text, .. } => {
+            (None, Some(truncate_chars(text, 600)), Some(text.chars().count()))
+        }
         // Əmr TAM göstərilir (limit 4000) — istifadəçi nəyə icazə verdiyini bilməlidir.
         Op::Shell { command, .. } => (None, Some(command.clone()), Some(command.chars().count())),
         _ => (None, None, None),
     };
     let overwrite = matches!(op, Op::Move { overwrite: true, .. } | Op::Copy { overwrite: true, .. });
-    let danger = op.is_dangerous();
     ApprovalRequest {
         job_id: job.id.clone(),
         op: op.name().to_string(),
@@ -1001,12 +1055,8 @@ impl Inner {
     /// funksiya yoxdur, açar səhvdir).
     async fn rpc(&self, name: &str, body: Value) -> Result<Value, NetError> {
         let url = format!("{}/rest/v1/rpc/{name}", self.cfg.base_url);
-        let mut req = self
-            .http
-            .post(url)
-            .header("apikey", &self.cfg.anon_key)
-            .header("Content-Type", "application/json")
-            .body(body.to_string());
+        let mut req =
+            self.http.post(url).header("apikey", &self.cfg.anon_key).header("Content-Type", "application/json").body(body.to_string());
         // Köhnə anon açarı JWT-dir və Authorization-da da gedir. Yeni
         // "sb_publishable_…" açarı JWT deyil — onu Authorization-a qoymaq
         // olmaz (şlüz JWT kimi yoxlamağa çalışır), yalnız apikey kifayətdir.
@@ -1027,14 +1077,7 @@ impl Inner {
         serde_json::from_str(&text).map_err(|e| NetError::Transport(format!("json: {e}")))
     }
 
-    async fn finish(
-        &self,
-        token: &str,
-        job_id: &str,
-        status: &str,
-        result: Option<Value>,
-        error: Option<&str>,
-    ) {
+    async fn finish(&self, token: &str, job_id: &str, status: &str, result: Option<Value>, error: Option<&str>) {
         let body = json!({
             "p_token": token,
             "p_job_id": job_id,
@@ -1234,8 +1277,8 @@ async fn realtime_loop(inner: Arc<Inner>, topic: String, live: Arc<std::sync::at
         }
         live.store(false, Ordering::Relaxed);
         inner.wake.notify_one(); // status yenilənsin (live=false)
-        // Kanal rədd olunubsa ("private only") tez-tez təkrarlamağın mənası
-        // yoxdur — 5 dəqiqədən bir yoxla; ayar düzələndə özü qoşulacaq.
+                                 // Kanal rədd olunubsa ("private only") tez-tez təkrarlamağın mənası
+                                 // yoxdur — 5 dəqiqədən bir yoxla; ayar düzələndə özü qoşulacaq.
         let wait = if failed_join { 300 } else { backoff };
         tokio::time::sleep(Duration::from_secs(wait)).await;
         backoff = (backoff * 2).min(60);
@@ -1276,47 +1319,156 @@ impl WriteMode {
 
 #[derive(Clone, Debug)]
 enum Op {
-    List { path: String },
-    Read { path: String, max_chars: usize },
-    Search { path: String, query: String, limit: usize },
-    Write { path: String, content: String, mode: WriteMode },
+    List {
+        path: String,
+    },
+    Read {
+        path: String,
+        max_chars: usize,
+    },
+    Search {
+        path: String,
+        query: String,
+        limit: usize,
+    },
+    Write {
+        path: String,
+        content: String,
+        mode: WriteMode,
+    },
     /// Bir işdə çoxlu köçürmə (səliqəyə salma bir təsdiqlə). Hədəfin ara
     /// qovluqları avtomatik yaranır.
-    Move { items: Vec<(String, String)>, overwrite: bool },
-    Copy { items: Vec<(String, String)>, overwrite: bool },
+    Move {
+        items: Vec<(String, String)>,
+        overwrite: bool,
+    },
+    Copy {
+        items: Vec<(String, String)>,
+        overwrite: bool,
+    },
     /// Həmişə Zibil qutusuna (geri qaytarıla bilir), həmişəlik silmə yoxdur.
-    Delete { paths: Vec<String> },
-    Mkdir { path: String },
+    Delete {
+        paths: Vec<String>,
+    },
+    Mkdir {
+        path: String,
+    },
     /// Faylı öz proqramında açmaq (url=false) və ya linki brauzerdə (url=true).
-    Open { target: String, url: bool },
-    Zip { paths: Vec<String>, to: String },
-    Unzip { path: String, to: String },
+    Open {
+        target: String,
+        url: bool,
+    },
+    Zip {
+        paths: Vec<String>,
+        to: String,
+    },
+    Unzip {
+        path: String,
+        to: String,
+    },
     /// Ölçü, ən böyük fayllar, uzantılar.
-    Stats { path: String, top: usize },
-    Duplicates { path: String },
+    Stats {
+        path: String,
+        top: usize,
+    },
+    Duplicates {
+        path: String,
+    },
     ClipboardGet,
-    ClipboardSet { text: String },
-    Notify { title: String, body: String },
+    ClipboardSet {
+        text: String,
+    },
+    Notify {
+        title: String,
+        body: String,
+    },
     SystemInfo,
     TrashList,
-    TrashRestore { paths: Vec<String> },
+    TrashRestore {
+        paths: Vec<String>,
+    },
     /// PowerShell əmri. `cwd` seçilmiş qovluqda (boş = ilk qovluq). Həmişə
     /// soruşulur — əmr qovluqlarla məhdudlaşmır (bax `is_dangerous`).
     /// `background`: arxa planda işləyir (quraşdırma, böyük çevirmə) — dərhal `id` qaytarır,
     /// nəticəyə `ShellStatus` ilə baxılır (v0.5.0).
-    Shell { command: String, cwd: String, timeout_s: u64, background: bool },
+    Shell {
+        command: String,
+        cwd: String,
+        timeout_s: u64,
+        background: bool,
+    },
     /// Arxa plandakı əmrin vəziyyəti və çıxışının sonu.
-    ShellStatus { id: String },
+    ShellStatus {
+        id: String,
+    },
     /// Arxa plandakı əmri dayandırmaq (bütün proses ağacı).
-    ShellStop { id: String },
+    ShellStop {
+        id: String,
+    },
     /// Əsas monitorun görüntüsü (≤1280 px JPEG).
     Screenshot,
     /// x/y — son ekran görüntüsündəki piksel (şəklin öz ölçüsündə).
-    Click { x: f64, y: f64, button: String, double: bool },
+    Click {
+        x: f64,
+        y: f64,
+        button: String,
+        double: bool,
+    },
     /// Fokusdakı pəncərəyə mətn yazmaq.
-    TypeText { text: String },
+    TypeText {
+        text: String,
+    },
     /// Qısayol: "ctrl+c", "alt+tab", "enter" … `text` — təsdiq pəncərəsi üçün.
-    Key { keys: Vec<control::KeyName>, text: String, repeat: u32 },
+    Key {
+        keys: Vec<control::KeyName>,
+        text: String,
+        repeat: u32,
+    },
+    // ── v0.6.0 ──
+    /// İstənilən monitorun görüntüsü (yalnız baxmaq; klik əsas monitorda).
+    ScreenshotOf {
+        monitor: usize,
+    },
+    /// Siçan təkəri: dy>0 aşağı, dx>0 sağa (təkər "çıqqıltısı").
+    Scroll {
+        x: f64,
+        y: f64,
+        dy: i32,
+        dx: i32,
+    },
+    /// Sol düymə basılı sürükləmə.
+    Drag {
+        x: f64,
+        y: f64,
+        to_x: f64,
+        to_y: f64,
+    },
+    /// Siçanı nöqtənin üzərinə gətirmək (menyu açılsın).
+    Hover {
+        x: f64,
+        y: f64,
+    },
+    /// Açıq pəncərələrin siyahısı.
+    Windows,
+    /// Pəncərəni önə gətirmək (id — `Windows`-dakı).
+    FocusWindow {
+        id: u32,
+    },
+    /// Dost brauzeri (bridge_browser.rs).
+    BrowserOpen {
+        url: String,
+    },
+    BrowserRead,
+    BrowserClick {
+        r: u32,
+    },
+    BrowserType {
+        r: u32,
+        text: String,
+        submit: bool,
+    },
+    BrowserBack,
+    BrowserScreenshot,
 }
 
 /// "paths": [...] və ya tək "path" — model hər ikisini yaza bilər.
@@ -1374,15 +1526,10 @@ impl Op {
         }
         Ok(match op {
             "list" => Op::List { path },
-            "read" => Op::Read {
-                path,
-                max_chars: n("max_chars").unwrap_or(READ_DEFAULT_CHARS).clamp(1, READ_MAX_CHARS),
-            },
-            "search" => Op::Search {
-                path,
-                query: s("query"),
-                limit: n("limit").unwrap_or(SEARCH_DEFAULT_LIMIT).clamp(1, SEARCH_MAX_LIMIT),
-            },
+            "read" => Op::Read { path, max_chars: n("max_chars").unwrap_or(READ_DEFAULT_CHARS).clamp(1, READ_MAX_CHARS) },
+            "search" => {
+                Op::Search { path, query: s("query"), limit: n("limit").unwrap_or(SEARCH_DEFAULT_LIMIT).clamp(1, SEARCH_MAX_LIMIT) }
+            }
             "write" => {
                 let mode = match args.get("mode").and_then(Value::as_str).unwrap_or("create") {
                     "create" => WriteMode::Create,
@@ -1400,13 +1547,21 @@ impl Op {
             "move" | "copy" => {
                 let items = parse_pairs(args)?;
                 let overwrite = args.get("overwrite").and_then(Value::as_bool).unwrap_or(false);
-                if op == "move" { Op::Move { items, overwrite } } else { Op::Copy { items, overwrite } }
+                if op == "move" {
+                    Op::Move { items, overwrite }
+                } else {
+                    Op::Copy { items, overwrite }
+                }
             }
             "delete" => Op::Delete { paths: parse_paths(args, &path)? },
             "mkdir" => Op::Mkdir { path },
             "open" => {
                 let url = s("url");
-                if !url.is_empty() { Op::Open { target: url, url: true } } else { Op::Open { target: path, url: false } }
+                if !url.is_empty() {
+                    Op::Open { target: url, url: true }
+                } else {
+                    Op::Open { target: path, url: false }
+                }
             }
             "zip" => Op::Zip { paths: parse_paths(args, "")?, to: s("to") },
             "unzip" => Op::Unzip { path, to: s("to") },
@@ -1414,10 +1569,7 @@ impl Op {
             "duplicates" => Op::Duplicates { path },
             "clipboard_get" => Op::ClipboardGet,
             "clipboard_set" => Op::ClipboardSet { text: s("text") },
-            "notify" => Op::Notify {
-                title: truncate_chars(&s("title"), 100),
-                body: truncate_chars(&s("body"), 400),
-            },
+            "notify" => Op::Notify { title: truncate_chars(&s("title"), 100), body: truncate_chars(&s("body"), 400) },
             "system_info" => Op::SystemInfo,
             "trash_list" => Op::TrashList,
             "trash_restore" => Op::TrashRestore { paths: parse_paths(args, &path)? },
@@ -1446,12 +1598,22 @@ impl Op {
                 if !control::valid_bg_id(&id) {
                     return Err(OpError::NotFound);
                 }
-                if op == "shell_status" { Op::ShellStatus { id } } else { Op::ShellStop { id } }
+                if op == "shell_status" {
+                    Op::ShellStatus { id }
+                } else {
+                    Op::ShellStop { id }
+                }
             }
-            "screenshot" => Op::Screenshot,
+            "screenshot" => match args.get("monitor").and_then(Value::as_u64) {
+                Some(m) if m < 16 => Op::ScreenshotOf { monitor: m as usize },
+                Some(_) => return Err(OpError::Unsupported),
+                None => Op::Screenshot,
+            },
             "click" => {
                 let num = |k: &str| args.get(k).and_then(Value::as_f64);
-                let (Some(x), Some(y)) = (num("x"), num("y")) else { return Err(OpError::Unsupported) };
+                let (Some(x), Some(y)) = (num("x"), num("y")) else {
+                    return Err(OpError::Unsupported);
+                };
                 let button = match args.get("button").and_then(Value::as_str).unwrap_or("left") {
                     b @ ("left" | "right" | "middle") => b.to_string(),
                     _ => return Err(OpError::Unsupported),
@@ -1474,6 +1636,69 @@ impl Op {
                 let keys = control::parse_keys(&text)?;
                 let repeat = n("repeat").unwrap_or(1).clamp(1, control::KEY_REPEAT_MAX as usize) as u32;
                 Op::Key { keys, text: text.trim().to_string(), repeat }
+            }
+            "scroll" | "drag" | "hover" => {
+                let num = |k: &str| args.get(k).and_then(Value::as_f64);
+                let (Some(x), Some(y)) = (num("x"), num("y")) else {
+                    return Err(OpError::Unsupported);
+                };
+                match op {
+                    "scroll" => {
+                        let int = |k: &str| {
+                            args.get(k)
+                                .and_then(Value::as_i64)
+                                .unwrap_or(0)
+                                .clamp(-(control::SCROLL_MAX as i64), control::SCROLL_MAX as i64) as i32
+                        };
+                        let (dy, dx) = (int("dy"), int("dx"));
+                        if dy == 0 && dx == 0 {
+                            return Err(OpError::Unsupported);
+                        }
+                        Op::Scroll { x, y, dy, dx }
+                    }
+                    "drag" => {
+                        let (Some(to_x), Some(to_y)) = (num("to_x"), num("to_y")) else {
+                            return Err(OpError::Unsupported);
+                        };
+                        Op::Drag { x, y, to_x, to_y }
+                    }
+                    _ => Op::Hover { x, y },
+                }
+            }
+            "windows" => Op::Windows,
+            "focus_window" => {
+                let id = args.get("id").and_then(Value::as_u64).filter(|v| *v > 0 && *v <= u32::MAX as u64).ok_or(OpError::Unsupported)?;
+                Op::FocusWindow { id: id as u32 }
+            }
+            "browser_open" => {
+                let url = s("url");
+                if !browser::valid_url(&url) {
+                    return Err(OpError::Unsupported);
+                }
+                Op::BrowserOpen { url }
+            }
+            "browser_read" => Op::BrowserRead,
+            "browser_back" => Op::BrowserBack,
+            "browser_screenshot" => Op::BrowserScreenshot,
+            "browser_click" | "browser_type" => {
+                let r = args
+                    .get("ref")
+                    .and_then(Value::as_u64)
+                    .filter(|v| *v >= 1 && *v <= browser::BROWSER_REF_MAX as u64)
+                    .ok_or(OpError::Unsupported)? as u32;
+                if op == "browser_click" {
+                    Op::BrowserClick { r }
+                } else {
+                    let text = s("text");
+                    if text.contains('\0') {
+                        return Err(OpError::Unsupported);
+                    }
+                    if text.chars().count() > browser::BROWSER_TEXT_MAX {
+                        return Err(OpError::TooLarge);
+                    }
+                    let submit = args.get("submit").and_then(Value::as_bool).unwrap_or(false);
+                    Op::BrowserType { r, text, submit }
+                }
             }
             _ => return Err(OpError::Unsupported),
         })
@@ -1507,35 +1732,90 @@ impl Op {
             Op::Click { .. } => "click",
             Op::TypeText { .. } => "type",
             Op::Key { .. } => "key",
+            Op::ScreenshotOf { .. } => "screenshot",
+            Op::Scroll { .. } => "scroll",
+            Op::Drag { .. } => "drag",
+            Op::Hover { .. } => "hover",
+            Op::Windows => "windows",
+            Op::FocusWindow { .. } => "focus_window",
+            Op::BrowserOpen { .. } => "browser_open",
+            Op::BrowserRead => "browser_read",
+            Op::BrowserClick { .. } => "browser_click",
+            Op::BrowserType { .. } => "browser_type",
+            Op::BrowserBack => "browser_back",
+            Op::BrowserScreenshot => "browser_screenshot",
         }
     }
 
     /// Ekranla işləyən əməliyyat: təsdiq pəncərəsi bağlandıqdan sonra bir az
     /// gözləmək lazımdır (pəncərə şəkildə görünməsin, fokus əvvəlki pəncərəyə qayıtsın).
     fn is_screen(&self) -> bool {
-        matches!(self, Op::Screenshot | Op::Click { .. } | Op::TypeText { .. } | Op::Key { .. })
+        matches!(
+            self,
+            Op::Screenshot
+                | Op::ScreenshotOf { .. }
+                | Op::Click { .. }
+                | Op::TypeText { .. }
+                | Op::Key { .. }
+                | Op::Scroll { .. }
+                | Op::Drag { .. }
+                | Op::Hover { .. }
+                | Op::FocusWindow { .. }
+        )
     }
 
     /// Proqram işə salan əməliyyat: icra olunan faylı açmaq. Həmişə soruşulur.
     /// Terminal əmri də: o, seçilmiş qovluqlarla məhdudlaşmır.
+    /// v0.6.0: (1) faylı açmaq yalnız TANINAN sənəd/media növündə təsdiqsiz ola bilər (ağ siyahı —
+    /// qara siyahı .py, .msix, .iso kimi yeni növləri buraxırdı); (2) proqram/əmr aça bilən
+    /// qısayollar (Win+…, Ctrl+Shift+Esc) — terminal kimi həmişə soruşulur.
     fn is_dangerous(&self) -> bool {
-        matches!(self, Op::Open { target, url: false } if is_executable_name(target)) || matches!(self, Op::Shell { .. })
+        match self {
+            Op::Open { target, url: false } => !is_safe_open_name(target),
+            Op::Shell { .. } => true,
+            Op::Key { keys, .. } => control::key_combo_is_dangerous(keys),
+            _ => false,
+        }
     }
 
     /// Əsas yol (tək əməliyyatda) və ya birinci element (çoxluda).
     fn path(&self) -> &str {
         match self {
-            Op::List { path } | Op::Read { path, .. } | Op::Search { path, .. } | Op::Write { path, .. } | Op::Mkdir { path }
-            | Op::Unzip { path, .. } | Op::Stats { path, .. } | Op::Duplicates { path } => path,
+            Op::List { path }
+            | Op::Read { path, .. }
+            | Op::Search { path, .. }
+            | Op::Write { path, .. }
+            | Op::Mkdir { path }
+            | Op::Unzip { path, .. }
+            | Op::Stats { path, .. }
+            | Op::Duplicates { path } => path,
             Op::Open { target, .. } => target,
             Op::Move { items, .. } | Op::Copy { items, .. } => items.first().map(|x| x.0.as_str()).unwrap_or(""),
-            Op::Delete { paths } | Op::Zip { paths, .. } | Op::TrashRestore { paths } => {
-                paths.first().map(String::as_str).unwrap_or("")
-            }
+            Op::Delete { paths } | Op::Zip { paths, .. } | Op::TrashRestore { paths } => paths.first().map(String::as_str).unwrap_or(""),
             Op::Shell { cwd, .. } => cwd,
-            Op::ClipboardGet | Op::ClipboardSet { .. } | Op::Notify { .. } | Op::SystemInfo | Op::TrashList
-            | Op::Screenshot | Op::Click { .. } | Op::TypeText { .. } | Op::Key { .. }
-            | Op::ShellStatus { .. } | Op::ShellStop { .. } => "",
+            Op::BrowserOpen { url } => url,
+            Op::ClipboardGet
+            | Op::ClipboardSet { .. }
+            | Op::Notify { .. }
+            | Op::SystemInfo
+            | Op::TrashList
+            | Op::Screenshot
+            | Op::Click { .. }
+            | Op::TypeText { .. }
+            | Op::Key { .. }
+            | Op::ShellStatus { .. }
+            | Op::ShellStop { .. }
+            | Op::ScreenshotOf { .. }
+            | Op::Scroll { .. }
+            | Op::Drag { .. }
+            | Op::Hover { .. }
+            | Op::Windows
+            | Op::FocusWindow { .. }
+            | Op::BrowserRead
+            | Op::BrowserClick { .. }
+            | Op::BrowserType { .. }
+            | Op::BrowserBack
+            | Op::BrowserScreenshot => "",
         }
     }
 
@@ -1553,7 +1833,23 @@ impl Op {
                 return format!("click · {x:.0},{y:.0}{b}{}", if *double { " ×2" } else { "" });
             }
             Op::TypeText { text } => return format!("type · {} simvol", text.chars().count()),
-            Op::Key { text, repeat, .. } => return format!("key · {text}{}", if *repeat > 1 { format!(" ×{repeat}") } else { String::new() }),
+            Op::Key { text, repeat, .. } => {
+                return format!("key · {text}{}", if *repeat > 1 { format!(" ×{repeat}") } else { String::new() })
+            }
+            Op::ScreenshotOf { monitor } => return format!("screenshot · monitor {monitor}"),
+            Op::Scroll { x, y, dy, dx } => return format!("scroll · {x:.0},{y:.0} · {dx},{dy}"),
+            Op::Drag { x, y, to_x, to_y } => return format!("drag · {x:.0},{y:.0} → {to_x:.0},{to_y:.0}"),
+            Op::Hover { x, y } => return format!("hover · {x:.0},{y:.0}"),
+            Op::Windows => return "windows".into(),
+            Op::FocusWindow { id } => return format!("focus_window · {id}"),
+            Op::BrowserOpen { url } => return format!("browser_open · {}", truncate_chars(url, 80)),
+            Op::BrowserRead => return "browser_read".into(),
+            Op::BrowserClick { r } => return format!("browser_click · [{r}]"),
+            Op::BrowserType { r, text, submit } => {
+                return format!("browser_type · [{r}] · {} simvol{}", text.chars().count(), if *submit { " ⏎" } else { "" })
+            }
+            Op::BrowserBack => return "browser_back".into(),
+            Op::BrowserScreenshot => return "browser_screenshot".into(),
             _ => {}
         }
         let n = match self {
@@ -1640,9 +1936,7 @@ fn validate_segment(seg: &str) -> Result<(), OpError> {
     // Cihaz adları (CON, NUL, COM1 …) — genişlənmə ilə də ("nul.txt").
     let stem = seg.split('.').next().unwrap_or("").to_ascii_uppercase();
     let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$")
-        || ((stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.len() == 4
-            && stem.as_bytes()[3].is_ascii_digit());
+        || ((stem.starts_with("COM") || stem.starts_with("LPT")) && stem.len() == 4 && stem.as_bytes()[3].is_ascii_digit());
     if reserved {
         return Err(OpError::BadPath);
     }
@@ -1667,11 +1961,7 @@ fn resolve(folders: &[Folder], path: &str) -> Result<Resolved, OpError> {
         validate_segment(s)?;
     }
     let first = fold_name(segs[0]);
-    let folder = folders
-        .iter()
-        .find(|f| fold_name(&f.name) == first)
-        .cloned()
-        .ok_or(OpError::OutsideFolders)?;
+    let folder = folders.iter().find(|f| fold_name(&f.name) == first).cloned().ok_or(OpError::OutsideFolders)?;
     let rel: Vec<String> = segs[1..].iter().map(|s| s.to_string()).collect();
     let mut abs = folder.path.clone();
     for s in &rel {
@@ -1740,6 +2030,18 @@ fn execute(folders: &[Folder], op: &Op, host: &dyn Host) -> Result<Value, OpErro
         Op::Click { x, y, button, double } => return control::op_click(*x, *y, button, *double),
         Op::TypeText { text } => return control::op_type(text),
         Op::Key { keys, repeat, .. } => return control::op_key(keys, *repeat),
+        Op::ScreenshotOf { monitor } => return control::op_screenshot_monitor(Some(*monitor)),
+        Op::Scroll { x, y, dy, dx } => return control::op_scroll(*x, *y, *dy, *dx),
+        Op::Drag { x, y, to_x, to_y } => return control::op_drag(*x, *y, *to_x, *to_y),
+        Op::Hover { x, y } => return control::op_hover(*x, *y),
+        Op::Windows => return control::op_windows(),
+        Op::FocusWindow { id } => return control::op_focus_window(*id),
+        Op::BrowserOpen { url } => return browser::op_open(url),
+        Op::BrowserRead => return browser::op_read(),
+        Op::BrowserClick { r } => return browser::op_click(*r),
+        Op::BrowserType { r, text, submit } => return browser::op_type(*r, text, *submit),
+        Op::BrowserBack => return browser::op_back(),
+        Op::BrowserScreenshot => return browser::op_screenshot(),
         _ => {}
     }
     let resolved = resolve(folders, op.path())?;
@@ -1755,16 +2057,42 @@ fn execute(folders: &[Folder], op: &Op, host: &dyn Host) -> Result<Value, OpErro
         Op::Stats { top, .. } => extra::op_stats(folders, &resolved, *top),
         Op::Duplicates { .. } => extra::op_duplicates(folders, &resolved),
         Op::Open { target, url: false } => {
-            let Resolved::Path { abs, .. } = &resolved else { return Err(OpError::Unsupported) };
+            let Resolved::Path { abs, .. } = &resolved else {
+                return Err(OpError::Unsupported);
+            };
             fs::symlink_metadata(abs).map_err(io_err)?;
             host.open(&abs.display().to_string(), false).map_err(OpError::Other)?;
             Ok(json!({ "opened": target }))
         }
         // Yuxarıda qaytarılıb — bura çatmır.
-        Op::ClipboardGet | Op::ClipboardSet { .. } | Op::SystemInfo | Op::Notify { .. } | Op::Open { .. }
-        | Op::TrashList | Op::TrashRestore { .. } | Op::Zip { .. } | Op::Unzip { .. } | Op::Shell { .. }
-        | Op::Screenshot | Op::Click { .. } | Op::TypeText { .. } | Op::Key { .. }
-        | Op::ShellStatus { .. } | Op::ShellStop { .. } => Err(OpError::Unsupported),
+        Op::ClipboardGet
+        | Op::ClipboardSet { .. }
+        | Op::SystemInfo
+        | Op::Notify { .. }
+        | Op::Open { .. }
+        | Op::TrashList
+        | Op::TrashRestore { .. }
+        | Op::Zip { .. }
+        | Op::Unzip { .. }
+        | Op::Shell { .. }
+        | Op::Screenshot
+        | Op::Click { .. }
+        | Op::TypeText { .. }
+        | Op::Key { .. }
+        | Op::ShellStatus { .. }
+        | Op::ShellStop { .. }
+        | Op::ScreenshotOf { .. }
+        | Op::Scroll { .. }
+        | Op::Drag { .. }
+        | Op::Hover { .. }
+        | Op::Windows
+        | Op::FocusWindow { .. }
+        | Op::BrowserOpen { .. }
+        | Op::BrowserRead
+        | Op::BrowserClick { .. }
+        | Op::BrowserType { .. }
+        | Op::BrowserBack
+        | Op::BrowserScreenshot => Err(OpError::Unsupported),
     }
 }
 
@@ -1791,7 +2119,9 @@ fn op_list(folders: &[Folder], r: &Resolved) -> Result<Value, OpError> {
         }
         let name = entry.file_name().to_string_lossy().to_string();
         // fs::metadata linki izləyir: link qovluğa aparırsa "dir" görünür.
-        let Ok(m) = fs::metadata(entry.path()) else { continue };
+        let Ok(m) = fs::metadata(entry.path()) else {
+            continue;
+        };
         let mut v = json!({ "name": name, "dir": m.is_dir() });
         if m.is_file() {
             v["size"] = json!(m.len());
@@ -1860,11 +2190,7 @@ fn op_read(r: &Resolved, max_chars: usize) -> Result<Value, OpError> {
     // Yalnız lazım olan qədər oxu: UTF-8-də simvol ≤ 4 bayt (+ BOM).
     let want = (max_chars as u64) * 4 + 4;
     let mut buf = Vec::with_capacity(want.min(size) as usize);
-    fs::File::open(abs)
-        .map_err(io_err)?
-        .take(want)
-        .read_to_end(&mut buf)
-        .map_err(io_err)?;
+    fs::File::open(abs).map_err(io_err)?.take(want).read_to_end(&mut buf).map_err(io_err)?;
     let read_all = (buf.len() as u64) >= size;
 
     let Some(text) = decode_text(&buf, read_all) else {
@@ -1906,9 +2232,7 @@ fn decode_text(buf: &[u8], complete: bool) -> Option<String> {
 fn utf8_prefix(buf: &[u8], complete: bool) -> String {
     match std::str::from_utf8(buf) {
         Ok(s) => s.to_string(),
-        Err(e) if !complete && e.error_len().is_none() => {
-            String::from_utf8_lossy(&buf[..e.valid_up_to()]).to_string()
-        }
+        Err(e) if !complete && e.error_len().is_none() => String::from_utf8_lossy(&buf[..e.valid_up_to()]).to_string(),
         Err(_) => String::from_utf8_lossy(buf).to_string(),
     }
 }
@@ -2073,6 +2397,73 @@ fn is_executable_name(name: &str) -> bool {
         "exe" | "com" | "bat" | "cmd" | "ps1" | "psm1" | "vbs" | "vbe" | "js" | "jse" | "wsf" | "wsh"
             | "msi" | "msp" | "scr" | "pif" | "lnk" | "url" | "reg" | "hta" | "cpl" | "dll" | "jar"
             | "appref-ms" | "application" | "inf" | "sys"
+            // v0.6.0: paket quraşdırıcıları və "özü işə düşən" Windows qabıq faylları
+            | "msix" | "msixbundle" | "appx" | "appxbundle" | "appinstaller" | "library-ms" | "search-ms"
+            | "settingcontent-ms" | "scf" | "chm"
+    )
+}
+
+/// Faylı təsdiqsiz açmaq yalnız bu növlərdə mümkündür (ağ siyahı). Qalan hər şey —
+/// skriptlər (.py, .ps1), disk obrazları (.iso, .vhd), paketlər (.msix), hətta .html/.svg
+/// (içində skript ola bilər) — "proqram işə salmaq" kimi həmişə soruşulur.
+/// Uzantısız ad qovluq sayılır (Explorer-də açılır, heç nə işə düşmür).
+fn is_safe_open_name(name: &str) -> bool {
+    let base = name.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(name).to_ascii_lowercase();
+    let Some((stem, ext)) = base.rsplit_once('.') else {
+        return true;
+    };
+    if stem.is_empty() {
+        return false; // ".bashrc" kimi gizli fayl — nə ilə açılacağı məlum deyil
+    }
+    matches!(
+        ext,
+        "pdf"
+            | "txt"
+            | "md"
+            | "csv"
+            | "tsv"
+            | "json"
+            | "xml"
+            | "log"
+            | "rtf"
+            | "doc"
+            | "docx"
+            | "xls"
+            | "xlsx"
+            | "ppt"
+            | "pptx"
+            | "odt"
+            | "ods"
+            | "odp"
+            | "epub"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "bmp"
+            | "webp"
+            | "heic"
+            | "tif"
+            | "tiff"
+            | "ico"
+            | "mp3"
+            | "wav"
+            | "m4a"
+            | "aac"
+            | "flac"
+            | "ogg"
+            | "opus"
+            | "wma"
+            | "mp4"
+            | "mkv"
+            | "mov"
+            | "avi"
+            | "wmv"
+            | "webm"
+            | "m4v"
+            | "zip"
+            | "7z"
+            | "rar"
     )
 }
 
@@ -2437,10 +2828,7 @@ mod tests {
         assert!(v.get("text").is_none() && v.get("unreadable").is_some(), "xarab PDF: {v}");
         let v = execute(&f, &Op::Read { path: "Docs/bin.dat".into(), max_chars: 100 }, &NullHost).unwrap();
         assert_eq!(v["kind"], "binary");
-        assert_eq!(
-            execute(&f, &Op::Read { path: "Docs/yoxdur.txt".into(), max_chars: 9 }, &NullHost).unwrap_err(),
-            OpError::NotFound
-        );
+        assert_eq!(execute(&f, &Op::Read { path: "Docs/yoxdur.txt".into(), max_chars: 9 }, &NullHost).unwrap_err(), OpError::NotFound);
 
         // search: söz, şablon, alt qovluq
         let v = execute(&f, &Op::Search { path: "".into(), query: "hesabat 2025".into(), limit: 10 }, &NullHost).unwrap();
@@ -2530,13 +2918,18 @@ mod tests {
             fs::write(f[0].path.join(n), n).unwrap();
         }
         // Səliqəyə salma: bir işdə çoxlu köçürmə, hədəf qovluqlar avtomatik.
-        let v = ex(&f, "move", json!({"items": [
-            {"from": "Masaüstü/a.png", "to": "Masaüstü/Şəkillər/a.png"},
-            {"from": "Masaüstü/b.jpg", "to": "Masaüstü/Şəkillər/b.jpg"},
-            {"from": "Masaüstü/c.pdf", "to": "Sənədlər/PDF/c.pdf"},
-            {"from": "Masaüstü/qısayol.lnk", "to": "Masaüstü/Qısayollar/qısayol.lnk"},
-            {"from": "Masaüstü/yoxdur.txt", "to": "Masaüstü/x/yoxdur.txt"}
-        ]})).unwrap();
+        let v = ex(
+            &f,
+            "move",
+            json!({"items": [
+                {"from": "Masaüstü/a.png", "to": "Masaüstü/Şəkillər/a.png"},
+                {"from": "Masaüstü/b.jpg", "to": "Masaüstü/Şəkillər/b.jpg"},
+                {"from": "Masaüstü/c.pdf", "to": "Sənədlər/PDF/c.pdf"},
+                {"from": "Masaüstü/qısayol.lnk", "to": "Masaüstü/Qısayollar/qısayol.lnk"},
+                {"from": "Masaüstü/yoxdur.txt", "to": "Masaüstü/x/yoxdur.txt"}
+            ]}),
+        )
+        .unwrap();
         assert_eq!(v["moved"].as_array().unwrap().len(), 4, "{v}");
         assert_eq!(v["failed"][0]["error"], "not_found");
         assert!(f[0].path.join("Şəkillər/b.jpg").exists() && f[1].path.join("PDF/c.pdf").exists());
@@ -2649,12 +3042,23 @@ mod tests {
             }
             zw.finish().unwrap();
         };
-        mk("m.docx", &[("word/document.xml", r#"<w:document><w:body><w:p><w:r><w:t>Salam</w:t></w:r><w:r><w:t xml:space="preserve"> dünya &amp; Şəki</w:t></w:r><w:r><w:tab/></w:r></w:p><w:p><w:r><w:t>İkinci</w:t></w:r></w:p></w:body></w:document>"#)]);
+        mk(
+            "m.docx",
+            &[(
+                "word/document.xml",
+                r#"<w:document><w:body><w:p><w:r><w:t>Salam</w:t></w:r><w:r><w:t xml:space="preserve"> dünya &amp; Şəki</w:t></w:r><w:r><w:tab/></w:r></w:p><w:p><w:r><w:t>İkinci</w:t></w:r></w:p></w:body></w:document>"#,
+            )],
+        );
         let v = ex(&f, "read", json!({"path": "D/m.docx"})).unwrap();
         assert_eq!(v["kind"], "docx");
         assert_eq!(v["text"].as_str().unwrap().trim(), "Salam dünya & Şəki\nİkinci", "{v}");
-        mk("s.pptx", &[("ppt/slides/slide2.xml", "<p:sld><a:p><a:r><a:t>İki</a:t></a:r></a:p></p:sld>"),
-                       ("ppt/slides/slide1.xml", "<p:sld><a:p><a:r><a:t>Bir</a:t></a:r></a:p></p:sld>")]);
+        mk(
+            "s.pptx",
+            &[
+                ("ppt/slides/slide2.xml", "<p:sld><a:p><a:r><a:t>İki</a:t></a:r></a:p></p:sld>"),
+                ("ppt/slides/slide1.xml", "<p:sld><a:p><a:r><a:t>Bir</a:t></a:r></a:p></p:sld>"),
+            ],
+        );
         let v = ex(&f, "read", json!({"path": "D/s.pptx"})).unwrap();
         let txt = v["text"].as_str().unwrap();
         assert!(txt.find("Bir").unwrap() < txt.find("İki").unwrap(), "slayd sırası: {txt}");
@@ -2680,6 +3084,30 @@ mod tests {
         assert!(precheck(&f, &Op::parse("open", &json!({"url": "https://kalbi.pro"})).unwrap()).is_ok());
         let e = precheck(&f, &Op::parse("delete", &json!({"paths": ["D/a", "Başqa/b"]})).unwrap()).unwrap_err();
         assert!(e.starts_with("outside_folders · Başqa/b"), "{e}");
+        // v0.6.0: ağ siyahı
+        for bad in ["D/run.py", "D/disk.iso", "D/app.msix", "D/x.html", "D/y.svg", "D/.bashrc", "D/a.PS1"] {
+            assert!(Op::parse("open", &json!({"path": bad})).unwrap().is_dangerous(), "{bad}");
+        }
+        for ok in ["D/Qovluq", "D/foto.JPG", "D/kino.mkv", "D/hesab.xlsx", "D/arxiv.zip"] {
+            assert!(!Op::parse("open", &json!({"path": ok})).unwrap().is_dangerous(), "{ok}");
+        }
+        // Proqram aça bilən qısayollar
+        assert!(Op::parse("key", &json!({"keys": "win+r"})).unwrap().is_dangerous());
+        assert!(Op::parse("key", &json!({"keys": "ctrl+shift+esc"})).unwrap().is_dangerous());
+        assert!(!Op::parse("key", &json!({"keys": "ctrl+c"})).unwrap().is_dangerous());
+        // Brauzer: istənilən http(s) sayt; başqa sxem yox
+        assert!(Op::parse("browser_open", &json!({"url": "https://example.com/a?b=1"})).is_ok());
+        assert!(Op::parse("browser_open", &json!({"url": "file:///C:/x"})).is_err());
+        assert!(Op::parse("browser_open", &json!({"url": "javascript:alert(1)"})).is_err());
+        assert!(!Op::parse("browser_open", &json!({"url": "https://example.com"})).unwrap().is_dangerous());
+        assert!(Op::parse("browser_click", &json!({"ref": 0})).is_err());
+        assert!(Op::parse("browser_type", &json!({"ref": 3, "text": "x".repeat(2001)})).is_err());
+        // Yeni ekran əməliyyatları
+        assert!(Op::parse("scroll", &json!({"x": 1, "y": 2})).is_err(), "dy/dx yoxdursa");
+        assert!(matches!(Op::parse("scroll", &json!({"x": 1, "y": 2, "dy": 999})).unwrap(), Op::Scroll { dy: 30, .. }));
+        assert!(matches!(Op::parse("screenshot", &json!({"monitor": 1})).unwrap(), Op::ScreenshotOf { monitor: 1 }));
+        assert!(matches!(Op::parse("screenshot", &json!({})).unwrap(), Op::Screenshot));
+        assert!(Op::parse("focus_window", &json!({"id": 0})).is_err());
+        assert!(Op::parse("drag", &json!({"x": 1, "y": 2, "to_x": 3})).is_err());
     }
-
 }
