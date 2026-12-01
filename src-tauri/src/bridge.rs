@@ -49,6 +49,8 @@ mod extra;
 // Terminal (PowerShell) və ekran: görüntü, klik, yazı, qısayol (v0.4.0).
 #[path = "bridge_browser.rs"]
 mod browser;
+#[path = "bridge_uia.rs"]
+mod uia;
 #[path = "bridge_control.rs"]
 mod control;
 
@@ -729,6 +731,8 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
             Op::TypeText { .. } => control::input_needs_approval(None, None),
             Op::Key { keys, .. } => control::input_needs_approval(Some(keys), None),
             Op::Click { x, y, .. } | Op::Drag { x, y, .. } => control::input_needs_approval(None, Some((*x, *y))),
+            // UI Automation: elementin pəncərəsi terminal/Run/Explorer-dirsə — təsdiq
+            Op::UiClick { r } | Op::UiType { r, .. } => uia::needs_approval(*r),
             _ => false,
         })
         .await
@@ -782,7 +786,11 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
                 | Op::BrowserClick { .. }
                 | Op::BrowserType { .. }
                 | Op::BrowserBack
-                | Op::BrowserScreenshot => true,
+                | Op::BrowserScreenshot
+                // UI Automation: ağac ekranın məzmunudur (şəkil kimi), klik/yazı isə əməldir
+                | Op::UiTree { .. }
+                | Op::UiClick { .. }
+                | Op::UiType { .. } => true,
             });
 
     if needs_approval {
@@ -933,6 +941,14 @@ fn precheck(folders: &[Folder], op: &Op) -> Result<Precheck, String> {
         | Op::BrowserRead
         | Op::BrowserBack
         | Op::BrowserScreenshot => Ok(Precheck { full_path: String::new(), items: vec![], count: 1 }),
+        Op::UiTree { window } => {
+            Ok(Precheck { full_path: window.map(|w| format!("#{w}")).unwrap_or_default(), items: vec![], count: 1 })
+        }
+        // Pəncərədə nəyə basılacağı adı ilə görünür: "[12] button «Yadda saxla»"
+        Op::UiClick { r } => Ok(Precheck { full_path: uia::describe(*r), items: vec![], count: 1 }),
+        Op::UiType { r, submit, .. } => {
+            Ok(Precheck { full_path: format!("{}{}", uia::describe(*r), if *submit { " ⏎" } else { "" }), items: vec![], count: 1 })
+        }
         // Pəncərədə nə ediləcəyi qısa göstərilir (approve.html bunu "full_path" sətrində çəkir).
         Op::ScreenshotOf { monitor } => Ok(Precheck { full_path: format!("#{monitor}"), items: vec![], count: 1 }),
         Op::Scroll { x, y, dy, dx } => Ok(Precheck {
@@ -999,7 +1015,7 @@ fn approval_request(job: &Job, op: &Op, pre: Precheck, remaining: Duration, dang
         Op::Write { content, mode, .. } => {
             (Some(mode.as_str().to_string()), Some(truncate_chars(content, 600)), Some(content.chars().count()))
         }
-        Op::ClipboardSet { text } | Op::TypeText { text } | Op::BrowserType { text, .. } => {
+        Op::ClipboardSet { text } | Op::TypeText { text } | Op::BrowserType { text, .. } | Op::UiType { text, .. } => {
             (None, Some(truncate_chars(text, 600)), Some(text.chars().count()))
         }
         // Əmr TAM göstərilir (limit 4000) — istifadəçi nəyə icazə verdiyini bilməlidir.
@@ -1469,6 +1485,11 @@ enum Op {
     },
     BrowserBack,
     BrowserScreenshot,
+    // ── v0.7.0: UI Automation (bridge_uia.rs) ──
+    /// Pəncərənin düymə/sahə siyahısı (window = `windows`-dakı id; yoxdursa öndəki pəncərə).
+    UiTree { window: Option<u32> },
+    UiClick { r: u32 },
+    UiType { r: u32, text: String, submit: bool },
 }
 
 /// "paths": [...] və ya tək "path" — model hər ikisini yaza bilər.
@@ -1677,6 +1698,33 @@ impl Op {
                 }
                 Op::BrowserOpen { url }
             }
+            "ui_tree" => Op::UiTree {
+                window: match args.get("id").and_then(Value::as_u64) {
+                    Some(v) if v > 0 && v <= u32::MAX as u64 => Some(v as u32),
+                    Some(_) => return Err(OpError::Unsupported),
+                    None => None,
+                },
+            },
+            "ui_click" | "ui_type" => {
+                let r = args
+                    .get("ref")
+                    .and_then(Value::as_u64)
+                    .filter(|v| *v >= 1 && *v <= uia::UI_MAX_REFS as u64)
+                    .ok_or(OpError::Unsupported)? as u32;
+                if op == "ui_click" {
+                    Op::UiClick { r }
+                } else {
+                    let text = s("text");
+                    if text.contains('\0') {
+                        return Err(OpError::Unsupported);
+                    }
+                    if text.chars().count() > control::TYPE_MAX_CHARS {
+                        return Err(OpError::TooLarge);
+                    }
+                    let submit = args.get("submit").and_then(Value::as_bool).unwrap_or(false);
+                    Op::UiType { r, text, submit }
+                }
+            }
             "browser_read" => Op::BrowserRead,
             "browser_back" => Op::BrowserBack,
             "browser_screenshot" => Op::BrowserScreenshot,
@@ -1744,6 +1792,9 @@ impl Op {
             Op::BrowserType { .. } => "browser_type",
             Op::BrowserBack => "browser_back",
             Op::BrowserScreenshot => "browser_screenshot",
+            Op::UiTree { .. } => "ui_tree",
+            Op::UiClick { .. } => "ui_click",
+            Op::UiType { .. } => "ui_type",
         }
     }
 
@@ -1761,6 +1812,9 @@ impl Op {
                 | Op::Drag { .. }
                 | Op::Hover { .. }
                 | Op::FocusWindow { .. }
+                | Op::UiTree { .. }
+                | Op::UiClick { .. }
+                | Op::UiType { .. }
         )
     }
 
@@ -1815,7 +1869,10 @@ impl Op {
             | Op::BrowserClick { .. }
             | Op::BrowserType { .. }
             | Op::BrowserBack
-            | Op::BrowserScreenshot => "",
+            | Op::BrowserScreenshot
+            | Op::UiTree { .. }
+            | Op::UiClick { .. }
+            | Op::UiType { .. } => "",
         }
     }
 
@@ -1850,6 +1907,11 @@ impl Op {
             }
             Op::BrowserBack => return "browser_back".into(),
             Op::BrowserScreenshot => return "browser_screenshot".into(),
+            Op::UiTree { window } => return format!("ui_tree{}", window.map(|w| format!(" · #{w}")).unwrap_or_default()),
+            Op::UiClick { r } => return format!("ui_click · [{r}]"),
+            Op::UiType { r, text, submit } => {
+                return format!("ui_type · [{r}] · {} simvol{}", text.chars().count(), if *submit { " ⏎" } else { "" })
+            }
             _ => {}
         }
         let n = match self {
@@ -2042,6 +2104,9 @@ fn execute(folders: &[Folder], op: &Op, host: &dyn Host) -> Result<Value, OpErro
         Op::BrowserType { r, text, submit } => return browser::op_type(*r, text, *submit),
         Op::BrowserBack => return browser::op_back(),
         Op::BrowserScreenshot => return browser::op_screenshot(),
+        Op::UiTree { window } => return uia::op_tree(*window),
+        Op::UiClick { r } => return uia::op_click(*r),
+        Op::UiType { r, text, submit } => return uia::op_type(*r, text, *submit),
         _ => {}
     }
     let resolved = resolve(folders, op.path())?;
@@ -2092,7 +2157,10 @@ fn execute(folders: &[Folder], op: &Op, host: &dyn Host) -> Result<Value, OpErro
         | Op::BrowserClick { .. }
         | Op::BrowserType { .. }
         | Op::BrowserBack
-        | Op::BrowserScreenshot => Err(OpError::Unsupported),
+        | Op::BrowserScreenshot
+        | Op::UiTree { .. }
+        | Op::UiClick { .. }
+        | Op::UiType { .. } => Err(OpError::Unsupported),
     }
 }
 
@@ -3109,5 +3177,14 @@ mod tests {
         assert!(matches!(Op::parse("screenshot", &json!({})).unwrap(), Op::Screenshot));
         assert!(Op::parse("focus_window", &json!({"id": 0})).is_err());
         assert!(Op::parse("drag", &json!({"x": 1, "y": 2, "to_x": 3})).is_err());
+        // v0.7.0 UI Automation
+        assert!(matches!(Op::parse("ui_tree", &json!({})).unwrap(), Op::UiTree { window: None }));
+        assert!(matches!(Op::parse("ui_tree", &json!({"id": 77})).unwrap(), Op::UiTree { window: Some(77) }));
+        assert!(Op::parse("ui_click", &json!({"ref": 0})).is_err());
+        assert!(Op::parse("ui_click", &json!({"ref": 161})).is_err());
+        assert!(matches!(Op::parse("ui_type", &json!({"ref": 2, "text": "salam", "submit": true})).unwrap(), Op::UiType { r: 2, submit: true, .. }));
+        assert!(Op::parse("ui_type", &json!({"ref": 2, "text": "x".repeat(2001)})).is_err());
+        assert!(!Op::parse("ui_click", &json!({"ref": 3})).unwrap().is_dangerous());
+        assert!(Op::parse("ui_click", &json!({"ref": 3})).unwrap().is_screen());
     }
 }

@@ -950,7 +950,7 @@ mod native {
 
     /// Pəncərənin prosesinin exe yolu və sinfi.
     #[cfg(windows)]
-    fn hwnd_surface(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<bool> {
+    pub(super) fn hwnd_surface(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<bool> {
         use windows_sys::Win32::Foundation::CloseHandle;
         use windows_sys::Win32::System::Threading::{
             OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -1082,6 +1082,58 @@ fn with_after_shot(mut v: Value) -> Value {
         }
     }
     v
+}
+
+// ── UI Automation (bridge_uia.rs) üçün köməkçilər ──
+
+/// Əməldən sonrakı ekran görüntüsü (UIA əməlləri də botun nəticəni görməsi üçün).
+pub(super) fn after_shot(v: Value) -> Value {
+    #[cfg(any(windows, kdost_screen))]
+    {
+        with_after_shot(v)
+    }
+    #[cfg(not(any(windows, kdost_screen)))]
+    {
+        v
+    }
+}
+
+/// Fokusdakı sahəyə yazı (şəkilsiz) — UIA dəyəri birbaşa qoya bilməyəndə.
+pub(super) fn type_now(text: &str) -> Result<Value, OpError> {
+    #[cfg(any(windows, kdost_screen))]
+    {
+        native::type_text(text)
+    }
+    #[cfg(not(any(windows, kdost_screen)))]
+    {
+        let _ = text;
+        Err(OpError::Unsupported)
+    }
+}
+
+pub(super) fn press_now(keys: &[KeyName], repeat: u32) -> Result<Value, OpError> {
+    #[cfg(any(windows, kdost_screen))]
+    {
+        native::press(keys, repeat)
+    }
+    #[cfg(not(any(windows, kdost_screen)))]
+    {
+        let _ = (keys, repeat);
+        Err(OpError::Unsupported)
+    }
+}
+
+/// Pəncərə əmr səthidirsə (terminal, Run, Explorer…) və ya tanınmırsa — təsdiq lazımdır.
+pub(super) fn hwnd_needs_approval(hwnd: isize) -> bool {
+    #[cfg(windows)]
+    {
+        native::hwnd_surface(hwnd as windows_sys::Win32::Foundation::HWND).unwrap_or(true)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = hwnd;
+        false
+    }
 }
 
 pub(super) fn op_click(x: f64, y: f64, button: &str, double: bool) -> Result<Value, OpError> {

@@ -1,6 +1,6 @@
 [package]
 name = "kalbi-dost"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 
 [lib]
@@ -72,6 +72,10 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage
 # Yalnız Windows: Linux-da pipewire/X11 tələb edirlər, tətbiq isə Windows üçündür.
 xcap = "0.9"
 enigo = "0.6"
+# UI Automation (bridge_uia.rs): pəncərənin düymə və sahələrini adı ilə tapmaq.
+# "input" — elementin üzərinə siçanla klik (proqram yolu alınmayanda); "pattern" — Invoke/Value/Toggle…
+# windows 0.62 artıq Cargo.lock-dadır (xcap çəkir) — yeni böyük asılılıq gəlmir.
+uiautomation = { version = "0.25", default-features = false, features = ["input", "pattern"] }
 
 # Linux-da ekran kodunu Xvfb altında sınamaq üçün: RUSTFLAGS="--cfg kdost_screen"
 # (bridge_control.rs). Kompilyator bu adı tanısın, xəbərdarlıq verməsin.
