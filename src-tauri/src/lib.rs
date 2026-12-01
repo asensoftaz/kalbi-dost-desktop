@@ -31,6 +31,9 @@ const START_URL: &str = "https://dost.kalbi.pro";
 
 pub fn run() {
     let packaged = store::is_packaged();
+    // Yeniləmə yoxdur: Store versiyasında (Store özü yeniləyir) və benchmark yığımında — sınaq
+    // maşınında tətbiq özü adi versiyaya yenilənsə, sınaq rejimi itərdi (benchmark/README.md).
+    let no_updater = packaged || cfg!(feature = "benchmark");
 
     let mut builder = tauri::Builder::default()
         // Single-instance İLK plugin olmalıdır: ikinci nüsxə digər
@@ -59,7 +62,7 @@ pub fn run() {
 
     // Store versiyasında updater plugin-i heç qeydiyyata alınmır — onu
     // təsadüfən çağırmaq belə mümkün olmasın (bax store.rs).
-    if !packaged {
+    if !no_updater {
         builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
     }
 
@@ -68,8 +71,8 @@ pub fn run() {
             create_main_window(app.handle(), packaged)?;
             // Körpü tray-dən əvvəl: tray menyusu körpünün açıq olub-olmadığına baxır.
             let bridge_on = bridge_ui::init(app.handle())?;
-            create_tray(app.handle(), packaged, bridge_on)?;
-            if !packaged {
+            create_tray(app.handle(), no_updater, bridge_on)?;
+            if !no_updater {
                 update::start_background(app.handle().clone());
             }
             Ok(())

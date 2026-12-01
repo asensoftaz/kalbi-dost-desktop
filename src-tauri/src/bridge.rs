@@ -793,6 +793,15 @@ async fn handle_job(inner: &Arc<Inner>, token: &str, job: Job) {
                 | Op::UiType { .. } => true,
             });
 
+    // Benchmark yığımı (cargo --features benchmark): sınaq maşınında təsdiq verəcək adam yoxdur.
+    // Qovluq sərhədləri, parol qadağası və precheck yenə işləyir — yalnız pəncərə soruşulmur.
+    #[cfg(feature = "benchmark")]
+    let needs_approval = {
+        if needs_approval {
+            eprintln!("[benchmark] təsdiq avtomatik: {}", op.label());
+        }
+        false
+    };
     if needs_approval {
         let remaining = deadline.saturating_duration_since(Instant::now());
         let req = approval_request(&job, &op, pre, remaining, always);

@@ -25,6 +25,10 @@ on:
         description: "Buraxılış et (tauri.conf.json-dakı versiya ilə teq yaradılır)"
         type: boolean
         default: false
+      benchmark:
+        description: "Benchmark yığımı (Windows Agent Arena üçün, təsdiqsiz) — HEÇ VAXT buraxılış edilmir"
+        type: boolean
+        default: false
 
 # Release yaratmaq və fayl yükləmək üçün.
 permissions:
@@ -50,7 +54,9 @@ jobs:
       # anon/publishable açar — service_role HEÇ VAXT. Boşdursa körpü sönülü olur.
       DOST_SUPABASE_URL: ${{ vars.DOST_SUPABASE_URL }}
       DOST_SUPABASE_ANON_KEY: ${{ vars.DOST_SUPABASE_ANON_KEY }}
-      PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && 'true' || 'false' }}
+      # Benchmark yığımı heç vaxt buraxılmır (təsdiqsiz versiya istifadəçiyə çatmamalıdır)
+      PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish && !inputs.benchmark && 'true' || 'false' }}
+      BENCHMARK: ${{ github.event_name == 'workflow_dispatch' && inputs.benchmark && 'true' || 'false' }}
     defaults:
       run:
         shell: bash
@@ -102,18 +108,25 @@ jobs:
         run: node scripts/package.mjs ci-config
 
       - name: Yığım (NSIS)
+        if: env.BENCHMARK != 'true'
         run: npx tauri build --config src-tauri/tauri.ci.conf.json
+
+      # Windows Agent Arena üçün: təsdiq pəncərəsi avtomatik (benchmark/README.md). Yalnız Artifacts-a gedir.
+      - name: Yığım (benchmark)
+        if: env.BENCHMARK == 'true'
+        run: npx tauri build --config src-tauri/tauri.ci.conf.json --features benchmark
 
       - name: Faylları topla (+ latest.json)
         run: node scripts/package.mjs collect
 
       - name: MSIX (Store)
+        if: env.BENCHMARK != 'true'
         run: node scripts/package.mjs msix
 
       - name: Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: kalbi-dost-${{ github.ref_name }}
+          name: kalbi-dost-${{ env.BENCHMARK == 'true' && 'BENCHMARK-' || '' }}${{ github.ref_name }}
           path: dist/
           if-no-files-found: error
 
@@ -127,7 +140,7 @@ jobs:
           path: target-msix/stage/
 
       - name: GitHub Release
-        if: github.ref_type == 'tag' || env.PUBLISH == 'true'
+        if: env.BENCHMARK != 'true' && (github.ref_type == 'tag' || env.PUBLISH == 'true')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

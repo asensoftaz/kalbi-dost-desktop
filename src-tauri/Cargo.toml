@@ -66,6 +66,12 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 [dev-dependencies]
 tempfile = "3"
 
+[features]
+# Yalnız Windows Agent Arena sınağı üçün (benchmark/README.md): təsdiq pəncərəsi avtomatik
+# "icazə ver" sayılır, çünki sınaq maşınında düyməni basacaq adam yoxdur. Bu yığım Actions-da
+# yalnız "benchmark" seçiləndə qurulur və heç vaxt buraxılışa / Store-a getmir (release.yml).
+benchmark = []
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_Packaging_Appx", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
 # Ekran görüntüsü (Windows Graphics Capture / GDI) və siçan-klaviatura (SendInput).
