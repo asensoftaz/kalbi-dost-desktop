@@ -2333,6 +2333,16 @@ fn fold_name(s: &str) -> String {
 
 /// Ekranda göstərmək üçün yol: Windows-un daxili "\\?\" prefiksi atılır
 /// (canonicalize onu qoyur; istifadəçi üçün mənasız və qorxuducudur).
+/// Tray menyusu: Dost brauzerini giriş rejimində açır (bridge_browser.rs → GİRİŞ REJİMİ).
+/// Ayrı axında — köhnə brauzerin bağlanmasını gözləmək menyunu donmasın.
+pub fn open_browser_login() {
+    std::thread::spawn(|| {
+        if let Err(e) = browser::open_login("https://accounts.google.com/") {
+            eprintln!("[körpü] giriş rejimi: {e:?}");
+        }
+    });
+}
+
 pub fn display_path(p: &Path) -> String {
     let s = p.display().to_string();
     if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {

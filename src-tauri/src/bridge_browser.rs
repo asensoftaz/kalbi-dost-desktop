@@ -68,6 +68,12 @@ fn browser_exe() -> Option<PathBuf> {
 /// `DevToolsActivePort` faylına yazır — sabit port başqa proqramla toqquşmaz, tətbiq yenidən
 /// açılanda da açıq brauzeri tapırıq (istifadəçinin açıq tabları itmir).
 fn ensure_browser() -> Result<u16, OpError> {
+    // Giriş rejimi açıqdırsa eyni profili ikinci dəfə (portla) açmaq olmaz: Chrome əmri açıq
+    // nüsxəyə ötürür, port faylı yaranmır və 15 san boş gözləyirdik. Həm də istifadəçi parol
+    // yazarkən bot o pəncərəyə qoşulmamalıdır — giriş rejiminin bütün mənası budur.
+    if login_open() {
+        return Err(OpError::Other("browser_login_open".into()));
+    }
     let dir = profile_dir();
     let port_file = dir.join("DevToolsActivePort");
     if let Some(p) = read_port(&port_file) {
@@ -108,6 +114,72 @@ fn ensure_browser() -> Result<u16, OpError> {
         }
     }
     Err(OpError::Other("browser_start".into()))
+}
+
+/*
+  GİRİŞ REJİMİ (v0.7.1). NİYƏ: Google (Gmail, YouTube, Drive) `--remote-debugging-port` ilə açılmış
+  brauzerə girişi rədd edir — "Couldn't sign you in: this browser or app may not be secure" (canlı,
+  02.12). İstifadəçi parolu özü yazsa belə. Həll: eyni profili portsuz, adi brauzer kimi açırıq —
+  istifadəçi lazım olan saytlara özü girir, bot bu vaxt brauzerə qoşula bilmir (ensure_browser →
+  browser_login_open). Pəncərə bağlananda cookie profildə qalır; bot növbəti dəfə portla açanda
+  istifadəçi artıq daxil olmuş olur. Parolu bot heç vaxt görmür — "parol ayrıca paneldə" qaydası.
+*/
+static LOGIN: Mutex<Option<std::process::Child>> = Mutex::new(None);
+
+/// Giriş pəncərəsi hələ açıqdırmı. Bağlanıbsa qeydi təmizləyir.
+fn login_open() -> bool {
+    let mut g = LOGIN.lock().unwrap_or_else(|e| e.into_inner());
+    let running = matches!(g.as_mut().map(|c| c.try_wait()), Some(Ok(None)));
+    if !running {
+        *g = None;
+    }
+    running
+}
+
+/// İdarə olunan (portlu) brauzeri səliqəli bağlayır. NİYƏ Browser.close, prosesi öldürmək yox:
+/// öldürülən Chrome profili "səliqəsiz bağlanmış" sayır və cookie-lərin son yazılışı itə bilər.
+fn close_controlled() {
+    let port_file = profile_dir().join("DevToolsActivePort");
+    let Some(port) = read_port(&port_file) else { return };
+    let Ok(ver) = http_get(port, "/json/version") else { return };
+    let ws_url = serde_json::from_str::<Value>(&ver).ok().and_then(|v| v["webSocketDebuggerUrl"].as_str().map(str::to_string));
+    if let Some(u) = ws_url {
+        if let Ok((mut ws, _)) = tungstenite::connect(u.as_str()) {
+            let _ = ws.send(Message::text(json!({ "id": 1, "method": "Browser.close" }).to_string()));
+            let _ = ws.flush();
+        }
+    }
+    // Brauzer bağlanana və profil kilidini buraxana qədər gözləyirik (ən çox ~8 san)
+    let t0 = Instant::now();
+    while t0.elapsed() < Duration::from_secs(8) && http_get(port, "/json/version").is_ok() {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    std::thread::sleep(Duration::from_millis(1200));
+    let _ = fs::remove_file(&port_file);
+}
+
+/// Tray menyusundan: Dost brauzerini giriş rejimində (portsuz) açır.
+pub(super) fn open_login(url: &str) -> Result<(), OpError> {
+    if login_open() {
+        return Ok(());
+    }
+    let exe = browser_exe().ok_or_else(|| OpError::Other("browser_not_found".into()))?;
+    close_controlled();
+    let dir = profile_dir();
+    fs::create_dir_all(&dir).map_err(|_| OpError::Other("browser_profile".into()))?;
+    let child = Command::new(exe)
+        .arg(format!("--user-data-dir={}", dir.display()))
+        .arg("--no-first-run")
+        .arg("--no-default-browser-check")
+        .arg("--hide-crash-restore-bubble")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| OpError::Other("browser_start".into()))?;
+    *LOGIN.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
+    Ok(())
 }
 
 fn read_port(f: &Path) -> Option<u16> {

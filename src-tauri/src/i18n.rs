@@ -22,6 +22,8 @@ pub struct Texts {
     // --- Körpü (2-ci mərhələ) ---
     /// Tray menyusu: qoşma/qovluqlar pəncərəsi.
     pub tray_bridge: &'static str,
+    /// Tray menyusu: Dost brauzerini portsuz açıb saytlara özü daxil olmaq (Google bunu tələb edir).
+    pub tray_browser_login: &'static str,
     pub bridge_title: &'static str,
     /// Təsdiq pəncərəsinin başlığı ("<bot> — icazə istəyir").
     pub approve_title: &'static str,
@@ -45,6 +47,7 @@ const AZ: Texts = Texts {
     update_failed: "Yeniləməni yoxlamaq alınmadı. İnternet bağlantısını yoxlayıb sonra yenidən cəhd edin.",
     ok: "Oldu",
     tray_bridge: "Kompüter körpüsü…",
+    tray_browser_login: "Dost brauzerində hesaba gir…",
     bridge_title: "KalBi Dost — kompüter körpüsü",
     approve_title: "icazə istəyir",
     pick_folder: "Bot üçün qovluq seçin",
@@ -66,6 +69,7 @@ const TR: Texts = Texts {
     update_failed: "Güncelleme denetlenemedi. İnternet bağlantınızı kontrol edip daha sonra tekrar deneyin.",
     ok: "Tamam",
     tray_bridge: "Bilgisayar köprüsü…",
+    tray_browser_login: "Dost tarayıcısında hesaba giriş yap…",
     bridge_title: "KalBi Dost — bilgisayar köprüsü",
     approve_title: "izin istiyor",
     pick_folder: "Bot için klasör seçin",
@@ -87,6 +91,7 @@ const RU: Texts = Texts {
     update_failed: "Не удалось проверить обновления. Проверьте подключение к интернету и повторите попытку позже.",
     ok: "ОК",
     tray_bridge: "Мост с компьютером…",
+    tray_browser_login: "Войти в аккаунт в браузере Dost…",
     bridge_title: "KalBi Dost — мост с компьютером",
     approve_title: "запрашивает разрешение",
     pick_folder: "Выберите папку для бота",
@@ -108,6 +113,7 @@ const EN: Texts = Texts {
     update_failed: "Could not check for updates. Check your internet connection and try again later.",
     ok: "OK",
     tray_bridge: "Computer bridge…",
+    tray_browser_login: "Sign in to accounts in the Dost browser…",
     bridge_title: "KalBi Dost — computer bridge",
     approve_title: "asks for permission",
     pick_folder: "Choose a folder for the bot",
@@ -129,6 +135,7 @@ const ZH: Texts = Texts {
     update_failed: "无法检查更新。请检查网络连接后稍后重试。",
     ok: "确定",
     tray_bridge: "电脑桥接…",
+    tray_browser_login: "在 Dost 浏览器中登录账户…",
     bridge_title: "KalBi Dost — 电脑桥接",
     approve_title: "请求权限",
     pick_folder: "为机器人选择文件夹",

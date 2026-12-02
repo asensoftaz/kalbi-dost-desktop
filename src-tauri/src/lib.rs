@@ -136,6 +136,7 @@ fn create_tray(app: &AppHandle, packaged: bool, bridge_on: bool) -> tauri::Resul
 
     let open = MenuItem::with_id(app, "open", t.tray_open, true, None::<&str>)?;
     let bridge = MenuItem::with_id(app, "bridge", t.tray_bridge, true, None::<&str>)?;
+    let browser_login = MenuItem::with_id(app, "browser_login", t.tray_browser_login, true, None::<&str>)?;
     let check = MenuItem::with_id(app, "check", t.tray_check_updates, true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", t.tray_quit, true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
@@ -146,6 +147,8 @@ fn create_tray(app: &AppHandle, packaged: bool, bridge_on: bool) -> tauri::Resul
     let mut items: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&open];
     if bridge_on {
         items.push(&bridge);
+        // Dost brauzeri körpünün hissəsidir — körpü yoxdursa giriş bəndinin də mənası yoxdur
+        items.push(&browser_login);
     }
     if !packaged {
         items.push(&check);
@@ -162,6 +165,7 @@ fn create_tray(app: &AppHandle, packaged: bool, bridge_on: bool) -> tauri::Resul
         .on_menu_event(|app, event| match event.id().as_ref() {
             "open" => show_main(app),
             "bridge" => bridge_ui::open_bridge_window(app),
+            "browser_login" => bridge::open_browser_login(),
             "check" => update::check_manual(app.clone()),
             "quit" => app.exit(0),
             _ => {}
