@@ -83,6 +83,10 @@ fn ensure_browser() -> Result<u16, OpError> {
         .arg(format!("--user-data-dir={}", dir.display()))
         .arg("--no-first-run")
         .arg("--no-default-browser-check")
+        // "Restore pages? Chrome didn't shut down correctly" qabarcığı (canlı, 02.12): brauzer tətbiqdən
+        // ayrı yaşayır və kompüter söndürüləndə "səliqəsiz bağlanmış" sayılır — hər açılışda bu qabarcıq
+        // CAPTCHA pəncərəsinin üstünü örtürdü. Chromium-un rəsmi açarıdır; tanımayan versiya onu sadəcə nəzərə almır
+        .arg("--hide-crash-restore-bubble")
         .arg("about:blank")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
