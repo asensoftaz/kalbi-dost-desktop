@@ -2659,7 +2659,7 @@ dependencies = [
 
 [[package]]
 name = "kalbi-dost"
-version = "0.7.1"
+version = "0.8.0"
 dependencies = [
  "arboard",
  "calamine",
@@ -2689,6 +2689,7 @@ dependencies = [
  "tungstenite",
  "uiautomation",
  "unicode-normalization",
+ "windows 0.62.2",
  "windows-sys 0.61.2",
  "xcap",
  "zip",

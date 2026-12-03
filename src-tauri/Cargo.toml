@@ -1,6 +1,6 @@
 [package]
 name = "kalbi-dost"
-version = "0.7.1"
+version = "0.8.0"
 edition = "2021"
 
 [lib]
@@ -82,6 +82,9 @@ enigo = "0.6"
 # "input" — elementin üzərinə siçanla klik (proqram yolu alınmayanda); "pattern" — Invoke/Value/Toggle…
 # windows 0.62 artıq Cargo.lock-dadır (xcap çəkir) — yeni böyük asılılıq gəlmir.
 uiautomation = { version = "0.25", default-features = false, features = ["input", "pattern"] }
+# Microsoft Store abunəliyi (store_iap.rs): StoreContext + IInitializeWithWindow.
+# 0.62 Tauri-nin özünün işlətdiyi versiyadır (Cargo.lock) — HWND tipi eynidir, ikinci nüsxə yığılmır.
+windows = { version = "0.62", features = ["Foundation", "Services_Store", "Win32_Foundation", "Win32_UI_Shell"] }
 
 # Linux-da ekran kodunu Xvfb altında sınamaq üçün: RUSTFLAGS="--cfg kdost_screen"
 # (bridge_control.rs). Kompilyator bu adı tanısın, xəbərdarlıq verməsin.

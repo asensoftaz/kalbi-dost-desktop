@@ -1,0 +1,6 @@
+{
+  "identifier": "store-iap",
+  "description": "Microsoft Store abunəlik alışı — əsas pəncərəyə (dost.kalbi.pro) YALNIZ bu iki komanda. Alışı istifadəçi saytdakı düymə ilə başlayır; ödənişi Store-un öz pəncərəsində özü təsdiqləyir, Pro qərarını server verir. Körpü komandaları (fayllar, təsdiq) burada yoxdur.",
+  "windows": ["main"],
+  "permissions": ["allow-store-purchase", "allow-store-key"]
+}

@@ -5,7 +5,8 @@
 //! 2-ci mərhələ: körpü — bot seçilmiş qovluqlarda faylları siyahılaya,
 //! oxuya, axtara və (təsdiqlə) yaza bilir (bridge.rs + bridge_ui.rs).
 //!
-//! Sayta (əsas pəncərə) yenə heç bir Tauri əmri açılmır: körpü komandaları
+//! Sayta (əsas pəncərə) yalnız Store alışının iki komandası açıqdır (store_iap.rs,
+//! capabilities/store.json). Körpü komandaları
 //! build.rs-də ACL altına alınıb və capabilities/bridge.json onları yalnız
 //! tətbiqin öz lokal pəncərələrinə (`bridge`, `approve-*`) verir. Bot işi
 //! saytdan yox, serverdən (Supabase) gəlir; təsdiq pəncərəsi tətbiqindir.
@@ -15,6 +16,8 @@ mod bridge;
 mod bridge_ui;
 mod i18n;
 mod store;
+// Microsoft Store abunəliyi: yalnız bu iki komanda sayta (main) açıqdır — capabilities/store.json
+mod store_iap;
 mod update;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -58,6 +61,8 @@ pub fn run() {
             bridge_ui::bridge_set_trust,
             bridge_ui::approval_get,
             bridge_ui::approval_decide,
+            store_iap::store_purchase,
+            store_iap::store_key,
         ]);
 
     // Store versiyasında updater plugin-i heç qeydiyyata alınmır — onu
